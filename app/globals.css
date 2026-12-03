@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+/* Tema escuro único (o site é para ouvir música, à noite também). */
+:root {
+  color-scheme: dark;
+  --background: #0e0e11;
+  --surface-1: #191919; /* superfície dos cards e gráficos */
+  --surface-2: #232327;
+  --border: #2e2e33;
+  --foreground: #efefef;
+  --text-secondary: #9c9c9c;
+  --accent: #1ed760;
+  --accent-ink: #06290f;
+  /* Paleta de dados (validada para o fundo escuro) */
+  --series-1: #338ced; /* azul — magnitude, "previsto", puxa pra cima */
+  --series-2: #e76624; /* laranja — "real" */
+  --div-neg: #eb6263; /* vermelho — puxa pra baixo */
+  --grid: #383838;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-muted: var(--text-secondary);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-div-neg: var(--div-neg);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  padding: 0.6rem 1.2rem;
+  font-weight: 600;
+  transition: transform 0.08s ease, background 0.15s ease, opacity 0.15s;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.btn-primary:hover:not(:disabled) {
+  background: #3be477;
+}
+.btn-ghost {
+  background: var(--surface-2);
+  color: var(--foreground);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: #2d2d33;
+}
+
+.chip {
+  border-radius: 999px;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.875rem;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--foreground);
+  transition: background 0.15s, border-color 0.15s;
+}
+.chip[aria-pressed="true"],
+.chip[aria-selected="true"] {
+  background: var(--foreground);
+  color: #111;
+  border-color: var(--foreground);
+}
+
+input[type="range"] {
+  accent-color: var(--accent);
+}
+
+/* Barra de dados: ponta arredondada de 4px, ancorada na base. */
+.bar {
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+}

@@ -1,0 +1,290 @@
+// Fila de enriquecimento: busca tags, áudio, ano, BPM e descrições da IA para cada
+// faixa, em pedaços pequenos (cada "tick" trabalha alguns segundos e para).
+
+import { collectDescriptorBatch, describeTracks, submitDescriptorBatch } from "@/lib/ai/descriptors";
+import { chunks, db, must } from "@/lib/db/supabase";
+import { getCards, getFeatureRows, getTrackRows, patchFeatures, refreshVectors, yearFromRelease } from "@/lib/db/catalog";
+import { artistListeners, artistTopTags, trackInfo, trackTopTags } from "@/lib/enrich/lastfm";
+import { firstReleaseYear } from "@/lib/enrich/musicbrainz";
+import { trackByIsrc } from "@/lib/enrich/deezer";
+import { audioFeatures } from "@/lib/enrich/reccobeats";
+import { env } from "@/lib/env";
+import { normalizeArtist } from "@/lib/util/text";
+
+export type JobKind = "lastfm_track" | "lastfm_artist" | "audio" | "deezer" | "musicbrainz" | "ai";
+type Job = { id: number; kind: JobKind; ref: string; priority: number; attempts: number };
+
+const MB_TOP_N = 200; // MusicBrainz é lento (1/s): só para as faixas mais importantes
+
+/**
+ * Enriquecimento imediato de faixas específicas (ex.: candidatas a recomendação):
+ * áudio, tags do artista e da faixa — em segundos, sem esperar a fila.
+ */
+export async function enrichNow(trackIds: string[], budgetMs = 15000): Promise<number> {
+  if (!trackIds.length) return 0;
+  const urgent = new Map(trackIds.map((id) => [id, 2] as const));
+  // Sem IA aqui: só as melhores candidatas são descritas pela IA (no pipeline), para não gastar à toa.
+  await enqueueForTracks(trackIds, urgent, { ai: false });
+  const rows = await getTrackRows(trackIds);
+  const refs = [...trackIds, ...new Set([...rows.values()].map((t) => t.artist_names[0]).filter(Boolean))];
+  const start = Date.now();
+  let total = 0;
+  while (Date.now() - start < budgetMs - 2500) {
+    const r = await processTick(budgetMs - (Date.now() - start), { refs, kinds: ["audio", "lastfm_artist", "lastfm_track"] });
+    total += r.processed;
+    if (r.done) break;
+  }
+  return total;
+}
+
+export async function enqueueForTracks(trackIds: string[], priority: Map<string, number> = new Map(), opts: { ai?: boolean } = {}) {
+  const tracks = await getTrackRows(trackIds);
+  const ranked = [...tracks.values()].sort((a, b) => (priority.get(b.spotify_id) ?? 0) - (priority.get(a.spotify_id) ?? 0));
+  const jobs: { kind: JobKind; ref: string; priority: number }[] = [];
+  const artists = new Map<string, number>();
+  ranked.forEach((t, rank) => {
+    const p = Math.round((priority.get(t.spotify_id) ?? 0.3) * 100);
+    jobs.push({ kind: "lastfm_track", ref: t.spotify_id, priority: p });
+    jobs.push({ kind: "audio", ref: t.spotify_id, priority: p });
+    if (opts.ai !== false) jobs.push({ kind: "ai", ref: t.spotify_id, priority: p });
+    if (t.isrc) jobs.push({ kind: "deezer", ref: t.spotify_id, priority: p });
+    if (t.isrc && rank < MB_TOP_N) jobs.push({ kind: "musicbrainz", ref: t.spotify_id, priority: p });
+    const a = t.artist_names[0];
+    if (a) artists.set(a, Math.max(artists.get(a) ?? 0, p));
+  });
+  for (const [name, p] of artists) jobs.push({ kind: "lastfm_artist", ref: name, priority: p });
+  for (const part of chunks(jobs, 500)) {
+    must(await db().from("enrichment_jobs").upsert(part, { onConflict: "kind,ref", ignoreDuplicates: true }), "enfileirar");
+  }
+}
+
+async function pending(kind: JobKind, limit: number, refs?: string[]): Promise<Job[]> {
+  if (refs && refs.length === 0) return [];
+  let q = db().from("enrichment_jobs").select("id, kind, ref, priority, attempts").eq("kind", kind).eq("status", "pending");
+  if (refs) q = q.in("ref", refs);
+  return must(await q.order("priority", { ascending: false }).order("id").limit(limit), "ler fila") as Job[];
+}
+
+async function mark(ids: number[], status: "done" | "error" | "pending" | "running", error?: string) {
+  if (!ids.length) return;
+  for (const part of chunks(ids, 300)) {
+    must(await db().from("enrichment_jobs").update({ status, last_error: error ?? null, updated_at: new Date().toISOString() }).in("id", part), "atualizar fila");
+  }
+}
+
+async function failOrRetry(job: Job, err: unknown) {
+  const msg = err instanceof Error ? err.message : String(err);
+  const status = job.attempts >= 2 ? "error" : "pending";
+  await db().from("enrichment_jobs").update({ status, attempts: job.attempts + 1, last_error: msg.slice(0, 300), updated_at: new Date().toISOString() }).eq("id", job.id);
+}
+
+export type TickResult = { processed: number; pending: Record<string, number>; batchesInFlight: number; done: boolean };
+
+/** Trabalha por até `budgetMs` e devolve o progresso. */
+export async function processTick(budgetMs = 20000, opts: { aiSync?: number; userId?: string; refs?: string[]; kinds?: JobKind[] } = {}): Promise<TickResult> {
+  return tick(budgetMs, opts);
+}
+
+async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; refs?: string[]; kinds?: JobKind[] }): Promise<TickResult> {
+  const want = (k: JobKind) => !opts.kinds || opts.kinds.includes(k);
+  const start = Date.now();
+  const timeLeft = () => budgetMs - (Date.now() - start);
+  const touched = new Set<string>();
+  let processed = 0;
+
+  // ── Áudio (ReccoBeats, em lote) ──
+  if (want("audio")) {
+    const jobs = await pending("audio", 160, opts.refs);
+    if (jobs.length) {
+      try {
+        const feats = await audioFeatures(jobs.map((j) => j.ref));
+        for (const j of jobs) {
+          const f = feats.get(j.ref);
+          await patchFeatures(j.ref, f ? { audio: f } : {}, ["audio", f ? "ok" : "missing"]);
+          touched.add(j.ref);
+        }
+        await mark(jobs.map((j) => j.id), "done");
+        processed += jobs.length;
+      } catch (e) {
+        for (const j of jobs) await failOrRetry(j, e);
+      }
+    }
+  }
+
+  // ── Artistas (Last.fm) ──
+  if (want("lastfm_artist") && timeLeft() > 3000) {
+    const jobs = await pending("lastfm_artist", 24, opts.refs);
+    await Promise.all(
+      jobs.map(async (j) => {
+        try {
+          const [tags, listeners] = await Promise.all([artistTopTags(j.ref), artistListeners(j.ref)]);
+          must(
+            await db().from("artists").upsert({ name_key: normalizeArtist(j.ref), name: j.ref, lastfm_tags: tags, lastfm_listeners: listeners, enriched_at: new Date().toISOString() }, { onConflict: "name_key" }),
+            "salvar artista",
+          );
+          await mark([j.id], "done");
+          processed++;
+        } catch (e) {
+          await failOrRetry(j, e);
+        }
+      }),
+    );
+  }
+
+  // ── Faixas (Last.fm) ──
+  if (want("lastfm_track") && timeLeft() > 4000) {
+    const jobs = await pending("lastfm_track", 36, opts.refs);
+    const rows = await getTrackRows(jobs.map((j) => j.ref));
+    await Promise.all(
+      jobs.map(async (j) => {
+        const t = rows.get(j.ref);
+        if (!t) return mark([j.id], "error", "faixa sumiu");
+        try {
+          const info = await trackInfo(t.artist_names[0] ?? "", t.name);
+          let tags = info?.tags ?? [];
+          if (j.priority >= 50 && tags.length < 4) {
+            const more = await trackTopTags(t.artist_names[0] ?? "", t.name);
+            if (more.length) tags = more;
+          }
+          await patchFeatures(j.ref, { lastfm_tags: tags, lastfm_listeners: info?.listeners ?? null, lastfm_playcount: info?.playcount ?? null }, ["lastfm", info ? "ok" : "missing"]);
+          touched.add(j.ref);
+          await mark([j.id], "done");
+          processed++;
+        } catch (e) {
+          await failOrRetry(j, e);
+        }
+      }),
+    );
+  }
+
+  // ── Deezer (BPM, popularidade, data) ──
+  if (want("deezer") && timeLeft() > 3000) {
+    const jobs = await pending("deezer", 40, opts.refs);
+    const rows = await getTrackRows(jobs.map((j) => j.ref));
+    const feats = await getFeatureRows(jobs.map((j) => j.ref));
+    await Promise.all(
+      jobs.map(async (j) => {
+        const t = rows.get(j.ref);
+        if (!t?.isrc) return mark([j.id], "done");
+        try {
+          const d = await trackByIsrc(t.isrc);
+          const f = feats.get(j.ref);
+          const patch: Record<string, unknown> = {};
+          if (d?.bpm) patch.bpm = d.bpm;
+          if (d?.rank) patch.deezer_rank = d.rank;
+          const dzYear = yearFromRelease(d?.releaseDate);
+          const spYear = yearFromRelease(t.release_date);
+          if (dzYear && !f?.release_year && (!spYear || dzYear < spYear)) patch.release_year = dzYear;
+          await patchFeatures(j.ref, patch, ["deezer", d ? "ok" : "missing"]);
+          touched.add(j.ref);
+          await mark([j.id], "done");
+          processed++;
+        } catch (e) {
+          await failOrRetry(j, e);
+        }
+      }),
+    );
+  }
+
+  // ── MusicBrainz (ano do primeiro lançamento; 1 por segundo) ──
+  if (want("musicbrainz") && timeLeft() > 3000) {
+    const n = Math.max(0, Math.min(12, Math.floor((timeLeft() - 2000) / 1100)));
+    const jobs = n ? await pending("musicbrainz", n, opts.refs) : [];
+    const rows = await getTrackRows(jobs.map((j) => j.ref));
+    for (const j of jobs) {
+      if (timeLeft() < 1500) break;
+      const t = rows.get(j.ref);
+      try {
+        const year = t?.isrc ? await firstReleaseYear(t.isrc) : null;
+        const spYear = yearFromRelease(t?.release_date);
+        await patchFeatures(j.ref, year && (!spYear || year <= spYear) ? { release_year: year } : {}, ["musicbrainz", year ? "ok" : "missing"]);
+        touched.add(j.ref);
+        await mark([j.id], "done");
+        processed++;
+      } catch (e) {
+        await failOrRetry(j, e);
+      }
+    }
+  }
+
+  // ── IA (descrições) ──
+  let batchesInFlight = 0;
+  if (want("ai") && env.hasAnthropic()) {
+    // 1) Lotes já enviados: terminaram?
+    const batches = must(await db().from("ai_batches").select("id, track_ids").eq("status", "submitted"), "ler lotes") as { id: string; track_ids: string[] }[];
+    for (const b of batches) {
+      if (timeLeft() < 2000) {
+        batchesInFlight++;
+        continue;
+      }
+      try {
+        const res = await collectDescriptorBatch(b.id, b.track_ids);
+        if (!res) {
+          batchesInFlight++;
+          continue;
+        }
+        for (const [id, d] of res) {
+          await patchFeatures(id, { ai_descriptors: d }, ["ai", "ok"]);
+          touched.add(id);
+        }
+        const doneIds = b.track_ids.filter((id) => res.has(id));
+        const missing = b.track_ids.filter((id) => !res.has(id));
+        for (const part of chunks(doneIds, 300)) await db().from("enrichment_jobs").update({ status: "done" }).eq("kind", "ai").in("ref", part);
+        for (const part of chunks(missing, 300)) await db().from("enrichment_jobs").update({ status: "pending" }).eq("kind", "ai").in("ref", part);
+        await db().from("ai_batches").update({ status: "ended" }).eq("id", b.id);
+        processed += doneIds.length;
+      } catch {
+        batchesInFlight++;
+      }
+    }
+
+    // 2) Novas descrições: só depois que o Last.fm passou (para a IA ver as tags).
+    const aiJobs = await pending("ai", 500, opts.refs);
+    if (aiJobs.length) {
+      const lastfmPending = new Set(
+        (must(
+          await db().from("enrichment_jobs").select("ref").eq("kind", "lastfm_track").eq("status", "pending").in("ref", aiJobs.slice(0, 300).map((j) => j.ref)),
+          "ler fila",
+        ) as { ref: string }[]).map((r) => r.ref),
+      );
+      const ready = aiJobs.filter((j) => !lastfmPending.has(j.ref));
+      const syncN = Math.min(opts.aiSync ?? 0, ready.length);
+      if (syncN > 0 && timeLeft() > 8000) {
+        const jobs = ready.slice(0, syncN);
+        const cards = await getCards(jobs.map((j) => j.ref));
+        try {
+          const res = await describeTracks([...cards.values()].map((c) => c.card), opts.userId ?? null);
+          for (const [id, d] of res) {
+            await patchFeatures(id, { ai_descriptors: d }, ["ai", "ok"]);
+            touched.add(id);
+          }
+          await mark(jobs.filter((j) => res.has(j.ref)).map((j) => j.id), "done");
+          processed += res.size;
+        } catch (e) {
+          for (const j of jobs) await failOrRetry(j, e);
+        }
+      } else if (batchesInFlight === 0 && (ready.length >= 25 || (ready.length > 0 && lastfmPending.size === 0))) {
+        const jobs = ready.slice(0, 500);
+        const cards = await getCards(jobs.map((j) => j.ref));
+        const list = jobs.map((j) => cards.get(j.ref)?.card).filter((c): c is NonNullable<typeof c> => !!c);
+        if (list.length) {
+          const { batchId, trackIds } = await submitDescriptorBatch(list);
+          must(await db().from("ai_batches").insert({ id: batchId, track_ids: trackIds }), "salvar lote");
+          await mark(jobs.map((j) => j.id), "running");
+          batchesInFlight++;
+        }
+      }
+    }
+  }
+
+  if (touched.size) await refreshVectors([...touched]);
+  if (opts.refs) return { processed, pending: {}, batchesInFlight, done: processed === 0 };
+
+  const counts: Record<string, number> = {};
+  for (const kind of ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", "ai"] as JobKind[]) {
+    const { count } = await db().from("enrichment_jobs").select("id", { count: "exact", head: true }).eq("kind", kind).in("status", ["pending", "running"]);
+    counts[kind] = count ?? 0;
+  }
+  const done = Object.values(counts).every((c) => c === 0);
+  return { processed, pending: counts, batchesInFlight, done };
+}

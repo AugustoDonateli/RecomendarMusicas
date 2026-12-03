@@ -1,0 +1,32 @@
+import type { NextRequest } from "next/server";
+import { db, must } from "@/lib/db/supabase";
+import { processTick } from "@/lib/enrich/queue";
+import { env } from "@/lib/env";
+import { maybeRefreshDossier } from "@/lib/pipeline/dossier";
+import { checkSpotifySignals } from "@/lib/spotify/signals";
+
+export const maxDuration = 300;
+
+/**
+ * Cron diário (Vercel Cron): sinais do Spotify de todo mundo, dossiês atrasados
+ * e um pouco da fila de análise. Protegido pelo CRON_SECRET.
+ */
+export async function GET(req: NextRequest) {
+  const secret = env.cronSecret();
+  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return Response.json({ error: "não autorizado" }, { status: 401 });
+  }
+  const users = must(await db().from("app_users").select("id").not("imported_at", "is", null), "ler usuários") as { id: string }[];
+  const report: Record<string, unknown> = {};
+  for (const u of users) {
+    try {
+      const s = await checkSpotifySignals(u.id, { force: true });
+      const d = await maybeRefreshDossier(u.id);
+      report[u.id] = { ...s, dossier: d };
+    } catch (e) {
+      report[u.id] = { error: (e as Error).message };
+    }
+  }
+  const tick = await processTick(60000, {});
+  return Response.json({ users: users.length, report, queue: tick.pending });
+}

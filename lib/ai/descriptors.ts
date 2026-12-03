@@ -1,0 +1,159 @@
+// A IA descreve cada música num vocabulário fechado (vocal, produção, humor, idioma,
+// contexto cultural como "viralizou no TikTok em 2020"...). Vira números no vetor.
+
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { anthropic, logUsage, model, structured } from "@/lib/ai/client";
+import {
+  CULTURAL_CONTEXTS,
+  LANGUAGES,
+  MOODS,
+  PRODUCTIONS,
+  VOCAL_GENDERS,
+  VOCAL_STYLES,
+  type AiDescriptors,
+  type TrackCard,
+} from "@/lib/types";
+import { clamp } from "@/lib/util/text";
+
+const DescriptorItem = z.object({
+  ref: z.string(),
+  vocal_gender: z.enum(VOCAL_GENDERS),
+  vocal_styles: z.array(z.enum(VOCAL_STYLES)),
+  production: z.array(z.enum(PRODUCTIONS)),
+  moods: z.array(z.enum(MOODS)),
+  language: z.enum(LANGUAGES),
+  cultural_contexts: z.array(
+    z.object({
+      type: z.enum(CULTURAL_CONTEXTS),
+      year: z.number().nullable().describe("ano em que o contexto aconteceu (ex.: ano em que viralizou), ou null"),
+      confidence: z.number().describe("0 a 1"),
+    }),
+  ),
+  scene: z.string().describe("cena/subgênero específico em 1-4 palavras, em inglês (ex.: 'bedroom pop', 'funk mandelão')"),
+  energy: z.number().describe("0 a 1"),
+  valence: z.number().describe("0 (triste) a 1 (alegre)"),
+  danceability: z.number().describe("0 a 1"),
+  acousticness: z.number().describe("0 a 1"),
+  likely_ai_generated: z.number().describe("0 a 1: chance de ser faixa gerada por IA / artista fantasma de fazenda de conteúdo"),
+  confidence: z.number().describe("0 a 1: quão bem você conhece esta faixa"),
+});
+const DescriptorBatch = z.object({ tracks: z.array(DescriptorItem) });
+
+export const DESCRIPTOR_SYSTEM = `Você é um musicólogo e pesquisador de cultura pop com conhecimento enciclopédico de música do mundo todo (inclusive brasileira, latina, asiática, underground e virais de internet).
+
+Para cada faixa recebida, descreva-a usando EXATAMENTE o vocabulário do schema:
+- vocal_gender: gênero da voz principal ("none" se instrumental, "unknown" se não souber).
+- vocal_styles: soft = suave/sussurrado/íntimo; powerful = potente/belting; autotune = autotune evidente; rap = rap/flow falado; falsetto.
+- production: lofi, polished (mainstream polida), acoustic, electronic, orchestral, live (cru/ao vivo/banda).
+- moods: 1 a 3 humores predominantes.
+- language: idioma principal da letra ("instrumental" se não tiver letra).
+- cultural_contexts: SÓ inclua quando tiver boa evidência. tiktok_viral = viralizou no TikTok/Reels (year = ano em que VIRALIZOU, que pode ser bem depois do lançamento); soundtrack = ficou conhecida por filme/série/novela; meme; anime; gaming; classic_hit = clássico consagrado; underground_scene = parte de uma cena underground.
+- scene: o subgênero/cena mais específico possível.
+- energy/valence/danceability/acousticness: estimativas de 0 a 1.
+- likely_ai_generated: alto apenas se houver indícios de artista fantasma/IA (nomes genéricos, catálogo massivo em playlists de "chill", sem presença real).
+- confidence: alta se você conhece a faixa; baixa se está inferindo pelas tags e pelo artista.
+
+Se não conhecer a faixa, infira pelo artista, tags e ano, e reduza confidence. Responda para TODAS as faixas, usando o mesmo "ref" recebido.`;
+
+export function describeLine(ref: string, c: TrackCard): string {
+  const tags = [...(c.tags ?? []), ...(c.artistTags ?? [])]
+    .slice(0, 8)
+    .map((t) => t.name)
+    .join(", ");
+  const listeners = c.listeners ? `${Math.round(c.listeners / 1000)}k ouvintes` : "";
+  return `${ref} | ${c.artists.join(", ")} — ${c.name} | ${c.releaseYear ?? "?"} | tags: ${tags || "-"} ${listeners ? `| ${listeners}` : ""}`;
+}
+
+function toDescriptors(d: z.infer<typeof DescriptorItem>): AiDescriptors {
+  return {
+    vocal_gender: d.vocal_gender,
+    vocal_styles: d.vocal_styles,
+    production: d.production,
+    moods: d.moods.slice(0, 3),
+    language: d.language,
+    cultural_contexts: d.cultural_contexts.map((c) => ({ type: c.type, year: c.year ? Math.round(c.year) : null, confidence: clamp(c.confidence) })),
+    scene: d.scene.slice(0, 60),
+    energy: clamp(d.energy),
+    valence: clamp(d.valence),
+    danceability: clamp(d.danceability),
+    acousticness: clamp(d.acousticness),
+    likely_ai_generated: clamp(d.likely_ai_generated),
+    confidence: clamp(d.confidence),
+  };
+}
+
+const userPrompt = (cards: TrackCard[]) =>
+  `Descreva estas ${cards.length} faixas:\n\n${cards.map((c, i) => describeLine(`t${i + 1}`, c)).join("\n")}`;
+
+/** Descreve na hora (usado para candidatas e para o primeiro "uau"). Até ~25 por chamada. */
+export async function describeTracks(cards: TrackCard[], userId: string | null): Promise<Map<string, AiDescriptors>> {
+  const out = new Map<string, AiDescriptors>();
+  const groups: TrackCard[][] = [];
+  for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
+  await Promise.all(
+    groups.map(async (group) => {
+      const res = await structured({
+        purpose: "descriptors",
+        userId,
+        system: DESCRIPTOR_SYSTEM,
+        user: userPrompt(group),
+        schema: DescriptorBatch,
+        effort: "low",
+        maxTokens: 12000,
+      });
+      for (const d of res.tracks) {
+        const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
+        const card = group[idx];
+        if (card) out.set(card.id, toDescriptors(d));
+      }
+    }),
+  );
+  return out;
+}
+
+/** Envia um lote para a Batch API (50% mais barato, demora até algumas horas). */
+export async function submitDescriptorBatch(cards: TrackCard[]): Promise<{ batchId: string; trackIds: string[] }> {
+  const groups: TrackCard[][] = [];
+  for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
+  const batch = await anthropic().messages.batches.create({
+    requests: groups.map((group, gi) => ({
+      custom_id: `g${gi}`,
+      params: {
+        model: model(),
+        max_tokens: 12000,
+        system: [{ type: "text", text: DESCRIPTOR_SYSTEM, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: userPrompt(group) }],
+        output_config: { effort: "low", format: zodOutputFormat(DescriptorBatch) },
+      },
+    })),
+  });
+  return { batchId: batch.id, trackIds: cards.map((c) => c.id) };
+}
+
+/** Lê o lote se já terminou. `trackIds` na mesma ordem enviada. */
+export async function collectDescriptorBatch(batchId: string, trackIds: string[]): Promise<Map<string, AiDescriptors> | null> {
+  const b = await anthropic().messages.batches.retrieve(batchId);
+  if (b.processing_status !== "ended") return null;
+  const out = new Map<string, AiDescriptors>();
+  for await (const r of await anthropic().messages.batches.results(batchId)) {
+    if (r.result.type !== "succeeded") continue;
+    const gi = parseInt(r.custom_id.slice(1), 10);
+    const msg = r.result.message;
+    await logUsage("descriptors_batch", null, msg.model, msg.usage, true);
+    const text = msg.content.find((c) => c.type === "text");
+    if (!text || text.type !== "text") continue;
+    let parsed: z.infer<typeof DescriptorBatch>;
+    try {
+      parsed = DescriptorBatch.parse(JSON.parse(text.text));
+    } catch {
+      continue;
+    }
+    for (const d of parsed.tracks) {
+      const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
+      const id = trackIds[gi * 25 + idx];
+      if (id) out.set(id, toDescriptors(d));
+    }
+  }
+  return out;
+}
