@@ -50,3 +50,54 @@ describe("modelo bayesiano do usuário", () => {
     expect(predictProb(post, sibling.x)).toBeLessThan(before);
   });
 });
+
+describe("contraste com música em geral", () => {
+  it("com o catálogo vazio, quem só ouve folk acústico aprende peso POSITIVO para folk e acústico", async () => {
+    const { backgroundVectors, presenceOf } = await import("@/lib/model/background");
+    const { buildTrackVector, FEATURE_LABELS } = await import("@/lib/features/trackVector");
+    const { createPrior, fit } = await import("@/lib/model/bayesLogistic");
+    const { mulberry32 } = await import("@/lib/util/random");
+    const rng = mulberry32(3);
+    const r = (a: number, b: number) => a + rng() * (b - a);
+    // Biblioteca realista: folk acústico, calmo, com áudio em 80% das faixas e sem descrição da IA.
+    const cards = Array.from({ length: 80 }, (_, i) => ({
+      id: `f${i}`,
+      name: `f${i}`,
+      artists: [`a${i % 10}`],
+      releaseYear: 2010 + (i % 10),
+      tags: [{ name: "indie folk", count: 100 }, { name: "acoustic", count: 80 }],
+      listeners: Math.round(r(20_000, 200_000)),
+      bpm: i % 5 === 0 ? null : Math.round(r(80, 110)),
+      audio: i % 5 === 0 ? null : { energy: r(0.15, 0.45), valence: r(0.2, 0.5), danceability: r(0.3, 0.5), acousticness: r(0.7, 0.95), instrumentalness: r(0, 0.1), speechiness: r(0.03, 0.06) },
+    }));
+    const lib = cards.map((c) => ({ x: buildTrackVector(c), signal: 0.3 + 0.7 * r(0.3, 1) }));
+    const presence = presenceOf(cards);
+    expect(presence.ai).toBe(0);
+    expect(presence.audio).toBeCloseTo(0.8, 5);
+
+    const at = (label: string) => {
+      const i = FEATURE_LABELS.indexOf(label);
+      expect(i, label).toBeGreaterThan(-1);
+      return i;
+    };
+    const prior = createPrior(lib[0].x.length, 1);
+    const sozinho = fit(prior, lib, 30);
+    const comFundo = fit(prior, [...lib, ...backgroundVectors(200, presence).map((x) => ({ x, signal: -0.2 }))], 30);
+
+    expect(comFundo.mean[at("indie folk")]).toBeGreaterThan(0.3);
+    expect(comFundo.mean[at("indie folk")]).toBeGreaterThan(sozinho.mean[at("indie folk")]);
+    expect(comFundo.mean[at("som acústico")]).toBeGreaterThan(0);
+    // Sem artefatos: fala/rap e instrumental (baixos na biblioteca) não viram "gosto".
+    expect(comFundo.mean[at("fala/rap")]).toBeLessThan(0);
+    expect(comFundo.mean[at("instrumental")]).toBeLessThan(0);
+    // E o fundo não inventa gosto: metal (ausente da biblioteca) fica negativo.
+    expect(comFundo.mean[at("metal")]).toBeLessThan(0);
+    // Sem IA na biblioteca, os traços da IA ficam neutros (o fundo também não tem).
+    const { SEGMENT_OFFSET } = await import("@/lib/features/trackVector");
+    expect(Math.abs(comFundo.mean[SEGMENT_OFFSET.vocal])).toBeLessThan(0.05);
+    if (process.env.DEBUG_DNA) {
+      const w = [...comFundo.mean].map((m, i) => [FEATURE_LABELS[i], +m.toFixed(2)] as const).filter((d) => Math.abs(d[1]) > 0.1).sort((a, b) => b[1] - a[1]);
+      console.log(JSON.stringify(w));
+    }
+  });
+});

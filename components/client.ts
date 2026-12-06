@@ -14,7 +14,7 @@ export class ApiError extends Error {
 async function handle<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== "undefined" && window.location.pathname !== "/") window.location.href = "/";
+    if (res.status === 401 && typeof window !== "undefined" && window.location.pathname !== "/") window.location.assign(new URL("/", window.location.origin)); // recarrega tudo: a sessão acabou
     throw new ApiError(data?.error ?? `Erro ${res.status}`, res.status);
   }
   return data as T;

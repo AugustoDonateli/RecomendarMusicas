@@ -8,7 +8,7 @@
 import { aiCandidates } from "@/lib/ai/candidates";
 import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
-import { db, must } from "@/lib/db/supabase";
+import { db, must, toReal } from "@/lib/db/supabase";
 import { getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type TrackRow } from "@/lib/db/catalog";
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
 import { artistTopTracks, similarArtists, similarTracks, tagTopTracks } from "@/lib/enrich/lastfm";
@@ -110,10 +110,10 @@ const safe = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
 
 async function cachedSimilarArtists(name: string): Promise<{ name: string; match: number }[]> {
   const key = normalizeArtist(name);
-  const row = must(await db().from("artists").select("similar").eq("name_key", key).maybeSingle(), "ler artista") as { similar: { name: string; match: number }[] | null } | null;
-  if (row?.similar?.length) return row.similar;
+  const row = must(await db().from("artists").select("similar_artists").eq("name_key", key).maybeSingle(), "ler artista") as { similar_artists: { name: string; match: number }[] | null } | null;
+  if (row?.similar_artists?.length) return row.similar_artists;
   const sim = await safe(similarArtists(name, 25), []);
-  if (sim.length) await db().from("artists").upsert({ name_key: key, name, similar: sim }, { onConflict: "name_key" });
+  if (sim.length) await db().from("artists").upsert({ name_key: key, name, similar_artists: sim }, { onConflict: "name_key" });
   return sim;
 }
 
@@ -163,6 +163,20 @@ function preferencesText(settings: UserSettings): string {
   if (settings.aiFilter) lines.push("- Sem música gerada por IA");
   lines.push(`- Máximo ${settings.maxPerArtist} por artista`);
   return lines.join("\n");
+}
+
+/** Perfil médio (nicho, energia, época…) de um conjunto de faixas. */
+async function averageScalars(ids: string[]): Promise<Scalars> {
+  const cards = await getCards(ids);
+  const sums: Record<string, [number, number]> = {};
+  for (const { card } of cards.values()) {
+    for (const [k, v] of Object.entries(trackScalars(card))) {
+      if (typeof v !== "number") continue;
+      const cur = sums[k] ?? [0, 0];
+      sums[k] = [cur[0] + v, cur[1] + 1];
+    }
+  }
+  return Object.fromEntries(Object.entries(sums).map(([k, [sum, n]]) => [k, sum / n]));
 }
 
 function shortCard(c: Candidate): string {
@@ -262,15 +276,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     const all = [...vecs.values()];
     if (all.length) targetVector = all[0].map((_, i) => all.reduce((s, v) => s + v[i], 0) / all.length);
     // Os controles automáticos miram a "média" da playlist.
-    const plCards = await getCards(lib.slice(0, 300).map((l) => l.trackId));
-    const sums: Record<string, [number, number]> = {};
-    for (const { card } of plCards.values()) {
-      for (const [k, v] of Object.entries(trackScalars(card))) {
-        const cur = sums[k] ?? [0, 0];
-        sums[k] = [cur[0] + (v as number), cur[1] + 1];
-      }
-    }
-    const plScalars: Scalars = Object.fromEntries(Object.entries(sums).map(([k, [sum, n]]) => [k, sum / n]));
+    const plScalars = await averageScalars(lib.slice(0, 300).map((l) => l.trackId));
     if (targetVector) plScalars.discovery = discoveryOf(targetVector, clusters);
     settings = withTargetScalars(settings, plScalars);
     targetWeight = 0.6;
@@ -302,6 +308,13 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       const vecs = await getVectors(top.map((l) => l.trackId));
       pool = top.filter((l) => vecs.has(l.trackId) && nearestCluster(vecs.get(l.trackId)!, clusters).id === cluster.id);
       if (pool.length < 5) pool = library;
+      else {
+        // Foco num lado: os controles automáticos miram o perfil DESSE lado (senão o gosto
+        // geral — ex.: mais calmo — puxaria o lado agitado de volta para o resto).
+        settings = withTargetScalars(settings, await averageScalars(pool.slice(0, 300).map((l) => l.trackId)));
+        targetVector = cluster.centroid;
+        targetWeight = 0.55;
+      }
     }
     seeds = pickSeeds(pool, 12);
     const name = cluster ? cluster.name ?? cluster.label : null;
@@ -567,7 +580,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       track_id: p.c.trackId,
       position: i,
       predicted,
-      model_score: p.c.modelScore ?? null,
+      model_score: p.c.modelScore == null ? null : toReal(p.c.modelScore),
       reason: p.reason,
       cluster_id: nearestCluster(p.c.vector, clusters).id,
       hypothesis_id: p.hypothesisId,

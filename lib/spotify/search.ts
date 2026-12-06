@@ -1,6 +1,6 @@
 // Resolve (artista, título) → faixa do Spotify, com cache.
 
-import { db } from "@/lib/db/supabase";
+import { db, inChunks } from "@/lib/db/supabase";
 import { trackRowFromSpotify, upsertTracks, getTrackRows, type TrackRow } from "@/lib/db/catalog";
 import { spotify, type SpotifyTrack } from "@/lib/spotify/client";
 import { createLimiter } from "@/lib/util/limiter";
@@ -13,8 +13,8 @@ export async function resolveTracks(userId: string, items: { artist: string; tit
   const out = new Map<string, TrackRow>(); // chave = trackKey(artist, title)
   const keys = [...new Set(items.map((i) => trackKey(i.artist, i.title)))];
   const cached = new Map<string, string | null>();
-  for (let i = 0; i < keys.length; i += 300) {
-    const { data } = await db().from("resolve_cache").select("key, track_id").in("key", keys.slice(i, i + 300));
+  for (const part of inChunks(keys)) {
+    const { data } = await db().from("resolve_cache").select("key, track_id").in("key", part);
     (data ?? []).forEach((r: { key: string; track_id: string | null }) => cached.set(r.key, r.track_id));
   }
   const known = await getTrackRows([...cached.values()].filter((v): v is string => !!v));

@@ -2,7 +2,7 @@
 // faixa, em pedaços pequenos (cada "tick" trabalha alguns segundos e para).
 
 import { collectDescriptorBatch, describeTracks, submitDescriptorBatch } from "@/lib/ai/descriptors";
-import { chunks, db, must } from "@/lib/db/supabase";
+import { chunks, db, inChunks, must } from "@/lib/db/supabase";
 import { getCards, getFeatureRows, getTrackRows, patchFeatures, refreshVectors, yearFromRelease } from "@/lib/db/catalog";
 import { artistListeners, artistTopTags, trackInfo, trackTopTags } from "@/lib/enrich/lastfm";
 import { firstReleaseYear } from "@/lib/enrich/musicbrainz";
@@ -60,9 +60,15 @@ export async function enqueueForTracks(trackIds: string[], priority: Map<string,
 
 async function pending(kind: JobKind, limit: number, refs?: string[]): Promise<Job[]> {
   if (refs && refs.length === 0) return [];
-  let q = db().from("enrichment_jobs").select("id, kind, ref, priority, attempts").eq("kind", kind).eq("status", "pending");
-  if (refs) q = q.in("ref", refs);
-  return must(await q.order("priority", { ascending: false }).order("id").limit(limit), "ler fila") as Job[];
+  const query = (part?: string[]) => {
+    let q = db().from("enrichment_jobs").select("id, kind, ref, priority, attempts").eq("kind", kind).eq("status", "pending");
+    if (part) q = q.in("ref", part);
+    return q.order("priority", { ascending: false }).order("id").limit(limit);
+  };
+  if (!refs) return must(await query(), "ler fila") as Job[];
+  const all: Job[] = [];
+  for (const part of inChunks(refs)) all.push(...(must(await query(part), "ler fila") as Job[]));
+  return all.sort((a, b) => b.priority - a.priority || a.id - b.id).slice(0, limit);
 }
 
 async function mark(ids: number[], status: "done" | "error" | "pending" | "running", error?: string) {
@@ -76,6 +82,21 @@ async function failOrRetry(job: Job, err: unknown) {
   const msg = err instanceof Error ? err.message : String(err);
   const status = job.attempts >= 2 ? "error" : "pending";
   await db().from("enrichment_jobs").update({ status, attempts: job.attempts + 1, last_error: msg.slice(0, 300), updated_at: new Date().toISOString() }).eq("id", job.id);
+}
+
+/** Igual ao failOrRetry, mas para muitos jobs de uma vez (ex.: a IA recusou um lote inteiro). */
+async function failMany(jobs: Job[], err: unknown) {
+  const msg = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+  const byAttempts = new Map<number, number[]>();
+  for (const j of jobs) byAttempts.set(j.attempts, [...(byAttempts.get(j.attempts) ?? []), j.id]);
+  for (const [attempts, ids] of byAttempts) {
+    for (const part of chunks(ids, 300)) {
+      await db()
+        .from("enrichment_jobs")
+        .update({ status: attempts >= 2 ? "error" : "pending", attempts: attempts + 1, last_error: msg, updated_at: new Date().toISOString() })
+        .in("id", part);
+    }
+  }
 }
 
 export type TickResult = { processed: number; pending: Record<string, number>; batchesInFlight: number; done: boolean };
@@ -106,7 +127,7 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
         await mark(jobs.map((j) => j.id), "done");
         processed += jobs.length;
       } catch (e) {
-        for (const j of jobs) await failOrRetry(j, e);
+        await failMany(jobs, e);
       }
     }
   }
@@ -229,8 +250,8 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
         }
         const doneIds = b.track_ids.filter((id) => res.has(id));
         const missing = b.track_ids.filter((id) => !res.has(id));
-        for (const part of chunks(doneIds, 300)) await db().from("enrichment_jobs").update({ status: "done" }).eq("kind", "ai").in("ref", part);
-        for (const part of chunks(missing, 300)) await db().from("enrichment_jobs").update({ status: "pending" }).eq("kind", "ai").in("ref", part);
+        for (const part of inChunks(doneIds)) await db().from("enrichment_jobs").update({ status: "done" }).eq("kind", "ai").in("ref", part);
+        for (const part of inChunks(missing)) await db().from("enrichment_jobs").update({ status: "pending" }).eq("kind", "ai").in("ref", part);
         await db().from("ai_batches").update({ status: "ended" }).eq("id", b.id);
         processed += doneIds.length;
       } catch {
@@ -241,12 +262,11 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
     // 2) Novas descrições: só depois que o Last.fm passou (para a IA ver as tags).
     const aiJobs = await pending("ai", 500, opts.refs);
     if (aiJobs.length) {
-      const lastfmPending = new Set(
-        (must(
-          await db().from("enrichment_jobs").select("ref").eq("kind", "lastfm_track").eq("status", "pending").in("ref", aiJobs.slice(0, 300).map((j) => j.ref)),
-          "ler fila",
-        ) as { ref: string }[]).map((r) => r.ref),
-      );
+      const lastfmPending = new Set<string>();
+      for (const part of inChunks(aiJobs.map((j) => j.ref))) {
+        const rows = must(await db().from("enrichment_jobs").select("ref").eq("kind", "lastfm_track").eq("status", "pending").in("ref", part), "ler fila") as { ref: string }[];
+        rows.forEach((r) => lastfmPending.add(r.ref));
+      }
       const ready = aiJobs.filter((j) => !lastfmPending.has(j.ref));
       const syncN = Math.min(opts.aiSync ?? 0, ready.length);
       if (syncN > 0 && timeLeft() > 8000) {
@@ -261,17 +281,23 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
           await mark(jobs.filter((j) => res.has(j.ref)).map((j) => j.id), "done");
           processed += res.size;
         } catch (e) {
-          for (const j of jobs) await failOrRetry(j, e);
+          await failMany(jobs, e);
         }
       } else if (batchesInFlight === 0 && (ready.length >= 25 || (ready.length > 0 && lastfmPending.size === 0))) {
         const jobs = ready.slice(0, 500);
         const cards = await getCards(jobs.map((j) => j.ref));
         const list = jobs.map((j) => cards.get(j.ref)?.card).filter((c): c is NonNullable<typeof c> => !!c);
         if (list.length) {
-          const { batchId, trackIds } = await submitDescriptorBatch(list);
-          must(await db().from("ai_batches").insert({ id: batchId, track_ids: trackIds }), "salvar lote");
-          await mark(jobs.map((j) => j.id), "running");
-          batchesInFlight++;
+          // Se a IA falhar (chave inválida, sem créditos…), a análise continua sem ela.
+          try {
+            const { batchId, trackIds } = await submitDescriptorBatch(list);
+            must(await db().from("ai_batches").insert({ id: batchId, track_ids: trackIds }), "salvar lote");
+            await mark(jobs.map((j) => j.id), "running");
+            batchesInFlight++;
+          } catch (e) {
+            console.error("lote da IA", e);
+            await failMany(jobs, e);
+          }
         }
       }
     }
@@ -281,7 +307,9 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
   if (opts.refs) return { processed, pending: {}, batchesInFlight, done: processed === 0 };
 
   const counts: Record<string, number> = {};
-  for (const kind of ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", "ai"] as JobKind[]) {
+  // Sem chave da Anthropic, as descrições da IA ficam para depois e não seguram o "pronto".
+  const kinds: JobKind[] = ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", ...(env.hasAnthropic() ? (["ai"] as JobKind[]) : [])];
+  for (const kind of kinds) {
     const { count } = await db().from("enrichment_jobs").select("id", { count: "exact", head: true }).eq("kind", kind).in("status", ["pending", "running"]);
     counts[kind] = count ?? 0;
   }

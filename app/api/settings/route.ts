@@ -6,7 +6,8 @@ import { getSettings, rebuildModel, saveSettings } from "@/lib/pipeline/learning
 import { SCALAR_KEYS, type ScalarKey } from "@/lib/types";
 
 const Patch = z.object({
-  scalars: z.record(z.enum(SCALAR_KEYS), z.object({ value: z.number().min(0).max(1).optional(), mode: z.enum(["auto", "manual", "locked"]).optional() })).optional(),
+  // partialRecord: no Zod 4, z.record com enum exige TODAS as chaves (a tela manda uma de cada vez).
+  scalars: z.partialRecord(z.enum(SCALAR_KEYS), z.object({ value: z.number().min(0).max(1).optional(), mode: z.enum(["auto", "manual", "locked"]).optional() })).optional(),
   excludedArtists: z.array(z.string().max(100)).max(200).optional(),
   excludedTags: z.array(z.string().max(60)).max(100).optional(),
   languages: z.array(z.string().max(20)).max(10).optional(),

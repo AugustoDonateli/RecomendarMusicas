@@ -17,6 +17,15 @@ export async function GET(req: NextRequest) {
     return Response.json({ error: "não autorizado" }, { status: 401 });
   }
   const users = must(await db().from("app_users").select("id").not("imported_at", "is", null), "ler usuários") as { id: string }[];
+  // Descrições da IA que falharam (ex.: chave errada ou sem créditos na época) ganham nova chance.
+  if (env.hasAnthropic()) {
+    await db()
+      .from("enrichment_jobs")
+      .update({ status: "pending", attempts: 0, updated_at: new Date().toISOString() })
+      .eq("kind", "ai")
+      .eq("status", "error")
+      .lte("updated_at", new Date(Date.now() - 20 * 3600 * 1000).toISOString());
+  }
   const report: Record<string, unknown> = {};
   for (const u of users) {
     try {

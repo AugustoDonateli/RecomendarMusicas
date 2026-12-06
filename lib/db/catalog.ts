@@ -1,6 +1,6 @@
 // Catálogo global: faixas, features ("cartão") e vetores.
 
-import { chunks, db, must } from "@/lib/db/supabase";
+import { chunks, db, inChunks, must, toRealArray } from "@/lib/db/supabase";
 import { buildTrackVector, VECTOR_VERSION } from "@/lib/features/trackVector";
 import type { SpotifyTrack } from "@/lib/spotify/client";
 import type { AiDescriptors, AudioFeatures, TagCount, TrackCard } from "@/lib/types";
@@ -58,7 +58,7 @@ export async function upsertTracks(rows: TrackRow[]) {
 
 export async function getTrackRows(ids: string[]): Promise<Map<string, TrackRow>> {
   const out = new Map<string, TrackRow>();
-  for (const part of chunks([...new Set(ids)], 300)) {
+  for (const part of inChunks([...new Set(ids)])) {
     const rows = must(await db().from("tracks").select("*").in("spotify_id", part), "ler faixas") as TrackRow[];
     rows.forEach((r) => out.set(r.spotify_id, r));
   }
@@ -67,7 +67,7 @@ export async function getTrackRows(ids: string[]): Promise<Map<string, TrackRow>
 
 export async function getFeatureRows(ids: string[]): Promise<Map<string, FeatureRow>> {
   const out = new Map<string, FeatureRow>();
-  for (const part of chunks([...new Set(ids)], 300)) {
+  for (const part of inChunks([...new Set(ids)])) {
     const rows = must(await db().from("track_features").select("*").in("track_id", part), "ler features") as FeatureRow[];
     rows.forEach((r) => out.set(r.track_id, r));
   }
@@ -84,13 +84,13 @@ export async function patchFeatures(trackId: string, patch: Partial<Omit<Feature
   );
 }
 
-export type ArtistRow = { name_key: string; name: string; lastfm_tags: TagCount[] | null; lastfm_listeners: number | null; similar: { name: string; match: number }[] | null };
+export type ArtistRow = { name_key: string; name: string; lastfm_tags: TagCount[] | null; lastfm_listeners: number | null; similar_artists: { name: string; match: number }[] | null };
 
 export async function getArtistRows(names: string[]): Promise<Map<string, ArtistRow>> {
   const keys = [...new Set(names.map(normalizeArtist))];
   const out = new Map<string, ArtistRow>();
-  for (const part of chunks(keys, 300)) {
-    const rows = must(await db().from("artists").select("name_key, name, lastfm_tags, lastfm_listeners, similar").in("name_key", part), "ler artistas") as ArtistRow[];
+  for (const part of inChunks(keys)) {
+    const rows = must(await db().from("artists").select("name_key, name, lastfm_tags, lastfm_listeners, similar_artists").in("name_key", part), "ler artistas") as ArtistRow[];
     rows.forEach((r) => out.set(r.name_key, r));
   }
   return out;
@@ -138,7 +138,7 @@ export async function refreshVectors(ids: string[]): Promise<Map<string, number[
   const rows = [...cards.values()].map(({ track, card }) => {
     const vector = buildTrackVector(card);
     out.set(track.spotify_id, vector);
-    return { track_id: track.spotify_id, vector, vector_version: VECTOR_VERSION, updated_at: new Date().toISOString() };
+    return { track_id: track.spotify_id, vector: toRealArray(vector), vector_version: VECTOR_VERSION, updated_at: new Date().toISOString() };
   });
   for (const part of chunks(rows, 200)) {
     must(await db().from("track_features").upsert(part, { onConflict: "track_id" }), "salvar vetores");

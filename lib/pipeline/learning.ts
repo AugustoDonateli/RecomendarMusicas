@@ -1,9 +1,10 @@
 // O aprendizado: reconstrói o modelo do usuário (biblioteca + todos os sinais),
 // aplica cada sinal novo na hora e ajusta os controles do perfil aos poucos.
 
-import { chunks, db, must } from "@/lib/db/supabase";
+import { db, must, toRealArray } from "@/lib/db/supabase";
 import { getCards, getVectors } from "@/lib/db/catalog";
 import { trackScalars, VECTOR_DIM, VECTOR_VERSION } from "@/lib/features/trackVector";
+import { backgroundVectors, presenceOf } from "@/lib/model/background";
 import { createPrior, fit, update, type Observation, type Posterior } from "@/lib/model/bayesLogistic";
 import { findClusters, type Cluster } from "@/lib/model/clusters";
 import { defaultSettings, initFromLibrary, learnFromSignal, normalizeSettings, type UserSettings } from "@/lib/model/settings";
@@ -66,8 +67,8 @@ async function saveModel(userId: string, m: { posterior: Posterior; clusters: Cl
       {
         user_id: userId,
         vector_version: VECTOR_VERSION,
-        mean: m.posterior.mean,
-        precision: m.posterior.precision,
+        mean: toRealArray(m.posterior.mean),
+        precision: toRealArray(m.posterior.precision),
         clusters: m.clusters,
         n_updates: m.nUpdates,
         updated_at: new Date().toISOString(),
@@ -107,14 +108,22 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   // Negativos fracos: faixas do catálogo que não estão na biblioteca (ex.: candidatas antigas).
   const libSet = new Set(library.map((l) => l.trackId));
   const sample = must(await db().from("track_features").select("track_id, vector").eq("vector_version", VECTOR_VERSION).limit(3000), "amostra") as { track_id: string; vector: number[] }[];
+  // As do catálogo costumam ser parecidas com o seu gosto (foram candidatas), então até 70%
+  // do contraste vem delas e o resto de "música em geral" (faixas sintéticas de todos os
+  // estilos). No começo, com o catálogo vazio, o contraste é todo de música em geral.
+  const target = Math.min(1500, Math.max(200, Math.round(positives.length * 1.2)));
   const negatives = shuffle(
     sample.filter((s) => !libSet.has(s.track_id) && s.vector?.length === VECTOR_DIM),
     mulberry32(Date.now() % 100000),
-  ).slice(0, Math.min(1500, Math.round(positives.length * 1.2)));
+  ).slice(0, Math.round(target * 0.7));
+  const cards = await getCards(positives.map((p) => p.trackId));
+  const presence = presenceOf(positives.flatMap((p) => cards.get(p.trackId)?.card ?? []));
+  const background = backgroundVectors(Math.min(600, target - negatives.length), presence);
 
   const obs: Observation[] = [
     ...positives.map((l) => ({ x: vectors.get(l.trackId)!, signal: 0.3 + 0.7 * l.affinity })),
     ...negatives.map((n) => ({ x: n.vector, signal: -0.2 })),
+    ...background.map((x) => ({ x, signal: -0.2 })),
   ];
 
   // Sinais (comportamento) — decaem com o tempo (meia-vida ~90 dias).
@@ -145,7 +154,6 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   // Primeira vez: os controles partem da média da biblioteca.
   const untouched = Object.values(settings.scalars).every((s) => s.mode === "auto" && s.evidence === 0);
   if (untouched) {
-    const cards = await getCards(positives.map((p) => p.trackId));
     settings = initFromLibrary(
       settings,
       positives.map((p) => ({ scalars: trackScalars(cards.get(p.trackId)?.card ?? { id: p.trackId, name: "", artists: [] }), weight: p.affinity })),

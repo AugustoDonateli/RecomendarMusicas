@@ -61,7 +61,7 @@ export function SettingsView() {
   const deleteAll = async () => {
     if (!confirm("Apagar TODOS os seus dados deste site (modelo, sinais, dossiê)? Sua conta do Spotify não é afetada.")) return;
     await fetch("/api/me", { method: "DELETE" });
-    window.location.href = "/";
+    window.location.assign(new URL("/", window.location.origin)); // recarrega tudo: sem sessão
   };
 
   if (error) return <div className="py-10 text-div-neg">{error}</div>;

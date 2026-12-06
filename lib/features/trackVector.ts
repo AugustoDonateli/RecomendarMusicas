@@ -172,6 +172,18 @@ export function trackScalars(card: TrackCard): Scalars {
 
 // ── O vetor ─────────────────────────────────────────────────────────
 
+/**
+ * Energia, positividade, dançabilidade e acústica se espalham por 0–1: centradas em 0.
+ * Fala e instrumental quase sempre estão perto de 0 (canção comum), então 0 = "canção comum"
+ * e só o traço de verdade (rap, faixa instrumental) acende. Centradas em 0,5, elas viravam
+ * uma constante em quase toda faixa e o modelo dava a elas pesos sem sentido.
+ */
+function encodeAudio(key: (typeof AUDIO_KEYS)[number], a: number): number {
+  if (key === "speechiness") return clamp((a - 0.08) / 0.35);
+  if (key === "instrumentalness") return clamp((a - 0.1) / 0.7);
+  return (a - 0.5) * 2;
+}
+
 export function buildTrackVector(card: TrackCard): number[] {
   const v: number[] = [];
 
@@ -185,10 +197,10 @@ export function buildTrackVector(card: TrackCard): number[] {
     ]),
   );
 
-  // Áudio centrado em 0 (ausente = 0, não influencia).
+  // Áudio (ausente = 0, não influencia).
   for (const k of AUDIO_KEYS) {
     const a = audioValue(card, k);
-    v.push(a == null ? 0 : (a - 0.5) * 2);
+    v.push(a == null ? 0 : encodeAudio(k, a));
   }
 
   const tempo = tempoValue(card);

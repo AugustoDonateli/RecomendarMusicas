@@ -44,7 +44,7 @@ create table if not exists artists (
   spotify_id text,
   lastfm_tags jsonb,                      -- [{name, count}]
   lastfm_listeners bigint,
-  similar jsonb,                          -- [{name, match}]
+  similar_artists jsonb,                  -- [{name, match}]
   enriched_at timestamptz
 );
 
@@ -83,6 +83,7 @@ create table if not exists user_tracks (
   plays_seen int not null default 0,
   primary key (user_id, track_id)
 );
+create index if not exists user_tracks_track_idx on user_tracks(track_id);
 
 create table if not exists user_playlists (
   user_id uuid not null references app_users(id) on delete cascade,
@@ -126,6 +127,7 @@ create table if not exists recommendation_batches (
   params jsonb,
   created_at timestamptz not null default now()
 );
+create index if not exists batches_user_idx on recommendation_batches(user_id, created_at desc);
 
 create table if not exists recommendations (
   id uuid primary key default gen_random_uuid(),
@@ -144,6 +146,8 @@ create table if not exists recommendations (
 );
 create index if not exists recs_user_idx on recommendations(user_id, created_at desc);
 create index if not exists recs_user_track_idx on recommendations(user_id, track_id);
+create index if not exists recs_batch_idx on recommendations(batch_id);
+create index if not exists recs_track_idx on recommendations(track_id);
 
 create table if not exists events (
   id bigserial primary key,
@@ -156,6 +160,7 @@ create table if not exists events (
   created_at timestamptz not null default now()
 );
 create index if not exists events_user_idx on events(user_id, created_at);
+create index if not exists events_rec_idx on events(recommendation_id);
 
 create table if not exists exports (
   id uuid primary key default gen_random_uuid(),
@@ -166,6 +171,7 @@ create table if not exists exports (
   created_at timestamptz not null default now(),
   last_checked_at timestamptz
 );
+create index if not exists exports_user_idx on exports(user_id, created_at desc);
 
 -- ── Fila de enriquecimento e lotes da IA ─────────────────────────────
 create table if not exists enrichment_jobs (
@@ -201,6 +207,8 @@ create table if not exists llm_usage (
   cost_usd numeric(10, 5) not null default 0,
   created_at timestamptz not null default now()
 );
+create index if not exists llm_usage_user_idx on llm_usage(user_id, created_at);
+create index if not exists llm_usage_created_idx on llm_usage(created_at);
 
 -- Segurança: só o servidor (chave secreta, que ignora RLS) acessa.
 do $$
@@ -214,4 +222,13 @@ begin
   ] loop
     execute format('alter table %I enable row level security', t);
   end loop;
+end $$;
+
+-- Defesa extra: os papéis públicos da API (anon/authenticated) não enxergam nenhuma tabela.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on all tables in schema public from anon, authenticated';
+    execute 'revoke all on all sequences in schema public from anon, authenticated';
+  end if;
 end $$;
