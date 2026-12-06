@@ -1,7 +1,7 @@
 // ReccoBeats (sem chave): energia, dançabilidade, valência etc. no estilo dos antigos "audio features".
 
 import type { AudioFeatures } from "@/lib/types";
-import { createLimiter, fetchJson } from "@/lib/util/limiter";
+import { createLimiter, fetchJson, isTransientStatus, TransientError } from "@/lib/util/limiter";
 
 const limit = createLimiter(3, 2);
 
@@ -13,6 +13,7 @@ export async function audioFeatures(spotifyIds: string[]): Promise<Map<string, A
   for (let i = 0; i < spotifyIds.length; i += 40) {
     const ids = spotifyIds.slice(i, i + 40);
     const res = await limit(() => fetchJson<{ content?: Item[] }>(`https://api.reccobeats.com/v1/audio-features?ids=${ids.join(",")}`, { headers: { Accept: "application/json" } }));
+    if (isTransientStatus(res.status)) throw new TransientError("ReccoBeats", res.status);
     for (const it of res.data?.content ?? []) {
       const sid = it.href?.split("/track/")[1]?.split("?")[0];
       if (!sid) continue;

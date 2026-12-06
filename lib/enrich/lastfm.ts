@@ -1,7 +1,7 @@
 // Last.fm: tags da comunidade, ouvintes (popularidade) e similares (dado coletivo de milhões de scrobbles).
 
 import { env } from "@/lib/env";
-import { createLimiter, fetchJson } from "@/lib/util/limiter";
+import { createLimiter, fetchJson, isTransientStatus, TransientError } from "@/lib/util/limiter";
 import type { TagCount } from "@/lib/types";
 
 const limit = createLimiter(4.5, 4); // o Last.fm pede ~5 req/s no máximo
@@ -14,7 +14,8 @@ async function call<T>(params: Record<string, string>): Promise<T | null> {
   if (!res.ok || !res.data || (res.data as LfmError).error) {
     const err = res.data as LfmError | null;
     if (err?.error === 6) return null; // "não encontrado"
-    if (res.status === 429 || err?.error === 29) throw new Error("Last.fm: limite de requisições");
+    // 29 = limite de requisições · 8/11/16 = falha, fora do ar ou erro passageiro do Last.fm
+    if (isTransientStatus(res.status) || [8, 11, 16, 29].includes(err?.error ?? 0)) throw new TransientError("Last.fm", err?.error ?? res.status);
     if (err?.error === 10 || err?.error === 26) throw new Error("Last.fm: chave de API inválida");
     return null;
   }

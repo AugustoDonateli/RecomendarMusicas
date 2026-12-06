@@ -52,3 +52,16 @@ export async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutM
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Erro passageiro (serviço ocupado, limite de requisições, fora do ar): a faixa NÃO é marcada
+ * como "sem dado"; o job volta para a fila e o cron diário dá nova chance.
+ */
+export class TransientError extends Error {
+  constructor(source: string, detail: string | number) {
+    super(`temporário: ${source} ${detail}`);
+    this.name = "TransientError";
+  }
+}
+
+export const isTransientStatus = (status: number) => status === 429 || status >= 500;

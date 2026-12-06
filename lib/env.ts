@@ -8,7 +8,9 @@ function required(name: string): string {
 }
 
 export const env = {
-  appUrl: () => (process.env.APP_URL ?? "http://127.0.0.1:3000").replace(/\/$/, ""),
+  // Na Vercel, sem APP_URL, usa o domínio de produção do projeto (variável de sistema da Vercel).
+  appUrl: () =>
+    (process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://127.0.0.1:3000")).replace(/\/$/, ""),
   spotifyClientId: () => required("SPOTIFY_CLIENT_ID"),
   spotifyClientSecret: () => process.env.SPOTIFY_CLIENT_SECRET || null,
   lastfmKey: () => required("LASTFM_API_KEY"),

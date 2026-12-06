@@ -1,6 +1,6 @@
 // Deezer (API pública, sem chave): BPM, popularidade (rank), data e artistas relacionados.
 
-import { createLimiter, fetchJson } from "@/lib/util/limiter";
+import { createLimiter, fetchJson, isTransientStatus, TransientError } from "@/lib/util/limiter";
 
 const limit = createLimiter(8, 5); // limite do Deezer: 50 requisições a cada 5 s
 
@@ -8,7 +8,11 @@ type DzError = { error?: { code: number; message: string } };
 
 async function dz<T>(path: string): Promise<T | null> {
   const res = await limit(() => fetchJson<T & DzError>(`https://api.deezer.com${path}`));
-  if (!res.ok || !res.data || (res.data as DzError).error) return null;
+  if (isTransientStatus(res.status)) throw new TransientError("Deezer", res.status);
+  const code = (res.data as DzError | null)?.error?.code;
+  // 4 = limite de requisições, 700 = serviço ocupado. (800 = "não encontrado".)
+  if (code === 4 || code === 700) throw new TransientError("Deezer", `erro ${code}`);
+  if (!res.ok || !res.data || code) return null;
   return res.data;
 }
 

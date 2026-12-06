@@ -26,6 +26,14 @@ export async function GET(req: NextRequest) {
       .eq("status", "error")
       .lte("updated_at", new Date(Date.now() - 20 * 3600 * 1000).toISOString());
   }
+  // Fontes abertas que estavam ocupadas ou fora do ar também ganham nova chance.
+  await db()
+    .from("enrichment_jobs")
+    .update({ status: "pending", attempts: 0, updated_at: new Date().toISOString() })
+    .neq("kind", "ai")
+    .eq("status", "error")
+    .like("last_error", "temporário%")
+    .lte("updated_at", new Date(Date.now() - 20 * 3600 * 1000).toISOString());
   const report: Record<string, unknown> = {};
   for (const u of users) {
     try {

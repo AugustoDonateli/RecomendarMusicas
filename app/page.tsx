@@ -1,4 +1,5 @@
 import { LoginError } from "@/components/LoginError";
+import { SetupChecklist } from "@/components/SetupChecklist";
 
 const LAYERS = [
   { t: "Cartão de cada música", d: "Mais de 150 características por faixa: tags da comunidade, energia, época, BPM, quão nichada é, tipo de vocal, produção, humor, cena e contexto cultural (ex.: “viralizou no TikTok em 2020”)." },
@@ -11,6 +12,7 @@ const LAYERS = [
 export default function Home() {
   return (
     <div className="py-16">
+      <SetupChecklist />
       <LoginError />
       <section className="max-w-3xl">
         <p className="text-accent font-medium mb-4">Para quem acha as recomendações do Spotify fracas</p>
