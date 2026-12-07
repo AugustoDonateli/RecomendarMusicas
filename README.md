@@ -12,6 +12,34 @@ exporta as playlists pro Spotify.
 
 ---
 
+## O seu site já está montado
+
+| Parte | Estado |
+|---|---|
+| Banco (Supabase) | ✅ Projeto `ttsmvhvweniidydykpae` criado, tabelas criadas, acesso público bloqueado |
+| Vercel | ✅ Projeto `recomendar-musicas`, ligado a este repositório: cada push nesta branch publica sozinho |
+| Endereço | <https://recomendar-musicas.vercel.app> |
+| Variáveis já cadastradas | `APP_URL`, `SUPABASE_URL`, `CLAUDE_MODEL`, `SESSION_SECRET`, `CRON_SECRET` (os dois segredos foram gerados aleatoriamente) |
+| Testes | ✅ 31 testes de unidade, ponta a ponta com banco de verdade (63 verificações), interface no navegador e as fontes abertas ao vivo |
+
+**Falta só o que depende das suas contas** (ninguém além de você consegue criar):
+
+1. **Spotify**: crie o app (passo 1 abaixo) com o redirect
+   `https://recomendar-musicas.vercel.app/api/auth/callback` e cadastre os e-mails em **User Management**.
+2. **Chaves**: em **Vercel → recomendar-musicas → Settings → Environment Variables**, adicione:
+   - `SPOTIFY_CLIENT_ID` e `SPOTIFY_CLIENT_SECRET` (do app do Spotify);
+   - `LASTFM_API_KEY` (passo 2);
+   - `ANTHROPIC_API_KEY` (passo 3, recomendado);
+   - `SUPABASE_SECRET_KEY`: Supabase → projeto → **Project Settings → API Keys** → **Secret keys** →
+     copie a `sb_secret_...`.
+3. **Redeploy**: Vercel → **Deployments** → no último, **⋯ → Redeploy** (variáveis novas só valem
+   depois de um deploy).
+
+Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o quê
+(o mesmo que <https://recomendar-musicas.vercel.app/api/health>). Quando sumir, é só entrar com o Spotify.
+
+---
+
 ## Como a precisão funciona (em 1 minuto)
 
 1. **O "cartão" de cada música.** São mais de 150 números por faixa:
@@ -149,17 +177,20 @@ Não precisa avaliar nada.
 
 ---
 
-## Publicar na internet (opcional, Vercel)
+## Publicar na internet (Vercel)
+
+Já está feito para o seu site (veja "O seu site já está montado"). Para montar outro do zero:
 
 1. Importe o repositório na Vercel e cadastre as mesmas variáveis do `.env.local`, com
-   `APP_URL=https://seu-site.vercel.app`.
+   `APP_URL=https://seu-site.vercel.app` (sem `APP_URL`, o site usa o domínio de produção da Vercel).
 2. No Spotify Dashboard, adicione o redirect `https://seu-site.vercel.app/api/auth/callback`.
 3. Crie um `CRON_SECRET` aleatório. O `vercel.json` já agenda um cron diário (`/api/cron/daily`) que:
    - lê os sinais do Spotify de todo mundo;
    - atualiza dossiês atrasados;
-   - adianta a fila de análise.
+   - adianta a fila de análise e dá nova chance ao que falhou por serviço fora do ar.
 4. As rotas longas (importar, recomendar) usam até 300 s. Na Vercel isso pede o Fluid Compute, que já vem
-   ligado por padrão.
+   ligado por padrão (inclusive no plano Hobby).
+5. Abra `/api/health` para conferir a configuração.
 
 ---
 
@@ -224,6 +255,9 @@ npm run build
 | "Limite da API do Spotify atingido" | O Development Mode tem limite baixo. Espere alguns minutos. |
 | A análise parou | Abra **/importar** e clique em "Só continuar a análise". |
 | O player toca só 30 segundos | Entre no Spotify no mesmo navegador (open.spotify.com) para ouvir a música inteira. |
+| A página inicial mostra "Falta configurar o site" | Siga a dica de cada item. Depois de mudar variáveis na Vercel, faça **Redeploy**. |
+| "Essa chave não tem acesso às tabelas" | Você colou a chave *publishable*. Use a **Secret key** (`sb_secret_...`). |
+| Quero saber se Deezer/MusicBrainz/ReccoBeats mudaram | `LIVE=1 npx vitest run tests/live.test.ts` testa as três ao vivo. |
 
 ---
 
