@@ -28,9 +28,9 @@ describe("vetor da faixa", () => {
   it("codifica 'viralizou no TikTok em 2020'", () => {
     const viral = cat.find((c) => c.ai?.cultural_contexts.length)!;
     const v = buildTrackVector(viral);
-    const off = SEGMENT_OFFSET.viral_year;
-    expect(v[off + 1]).toBeGreaterThan(0.5); // 2020
-    expect(v[off + 4]).toBeLessThan(0.01); // 2023
+    expect(v[FEATURE_LABELS.indexOf("viralizou em 2020")]).toBeGreaterThan(0.5);
+    expect(v[FEATURE_LABELS.indexOf("viralizou em 2023")]).toBeLessThan(0.01);
+    expect(SEGMENT_OFFSET.viral_year).toBeGreaterThan(0);
   });
 
   it("expõe escalares para os controles do perfil", () => {

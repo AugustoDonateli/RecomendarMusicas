@@ -6,6 +6,7 @@ import {
   LANGUAGES,
   MOODS,
   PRODUCTIONS,
+  USE_CONTEXTS,
   VOCAL_STYLES,
   type Scalars,
   type TrackCard,
@@ -14,14 +15,14 @@ import { clamp } from "@/lib/util/text";
 import { VOCAB, VOCAB_SIZE, tagsToVocab } from "@/lib/features/vocabulary";
 
 /** Mude este número sempre que o layout do vetor mudar (força recálculo). */
-export const VECTOR_VERSION = 1;
+export const VECTOR_VERSION = 2;
 
 const AUDIO_KEYS = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "speechiness"] as const;
 const TEMPO_CENTERS = [80, 110, 140];
 const ERA_CENTERS = [1965, 1975, 1985, 1995, 2005, 2012, 2017, 2021, 2025];
 const POP_CENTERS = [0.85, 0.5, 0.15]; // nicho, meio, mainstream (em "nicheScore")
 const VOCAL_GENDER_KEYS = ["female", "male", "mixed", "none"] as const;
-const VIRAL_YEARS = [2019, 2020, 2021, 2022, 2023, 2024, 2025];
+const VIRAL_YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
 
 type Segment = { name: string; size: number; labels: string[] };
 
@@ -69,9 +70,22 @@ const LABELS_PT: Record<string, string> = {
   soundtrack: "trilha de filme/série",
   meme: "meme",
   anime: "anime",
-  gaming: "games",
+  gaming: "de games (trilha/GTA/FIFA…)",
+  sports: "esporte/torcida",
+  seasonal: "data comemorativa",
   classic_hit: "clássico",
   underground_scene: "cena underground",
+};
+
+const USE_LABELS: Record<(typeof USE_CONTEXTS)[number], string> = {
+  gaming: "pra jogar",
+  workout: "pra treinar",
+  focus: "pra estudar/focar",
+  driving: "pra dirigir",
+  party: "pra festa",
+  relax: "pra relaxar",
+  sleep: "pra dormir",
+  romance: "a dois",
 };
 
 export const SEGMENTS: Segment[] = [
@@ -85,6 +99,7 @@ export const SEGMENTS: Segment[] = [
   { name: "production", size: PRODUCTIONS.length, labels: PRODUCTIONS.map((k) => LABELS_PT[k]) },
   { name: "mood", size: MOODS.length, labels: MOODS.map((k) => LABELS_PT[k]) },
   { name: "language", size: LANGUAGES.length, labels: LANGUAGES.map((k) => LABELS_PT[k]) },
+  { name: "use", size: USE_CONTEXTS.length, labels: USE_CONTEXTS.map((k) => USE_LABELS[k]) },
   { name: "culture", size: CULTURAL_CONTEXTS.length, labels: CULTURAL_CONTEXTS.map((k) => LABELS_PT[k]) },
   { name: "viral_year", size: VIRAL_YEARS.length, labels: VIRAL_YEARS.map((y) => `viralizou em ${y}`) },
   { name: "bias", size: 1, labels: ["(base)"] },
@@ -220,6 +235,7 @@ export function buildTrackVector(card: TrackCard): number[] {
   v.push(...PRODUCTIONS.map((k) => (ai?.production.includes(k) ? conf : 0)));
   v.push(...MOODS.map((k) => (ai?.moods.includes(k) ? conf : 0)));
   v.push(...LANGUAGES.map((k) => (ai && ai.language === k ? conf : 0)));
+  v.push(...USE_CONTEXTS.map((k) => (ai?.use_contexts?.includes(k) ? conf : 0)));
 
   const culture = new Array(CULTURAL_CONTEXTS.length).fill(0);
   const viral = new Array(VIRAL_YEARS.length).fill(0);

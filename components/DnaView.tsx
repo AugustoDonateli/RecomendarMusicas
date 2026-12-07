@@ -27,6 +27,7 @@ type DnaData = {
     vocals: Share[];
     moods: Share[];
     cultures: (Share & { years: number[] })[];
+    uses?: Share[];
     topArtists: Share[];
   };
   clusters: { id: string; name: string; label: string; size: number; examples: { id: string; name: string; artist: string; image: string | null }[] }[];
@@ -220,6 +221,12 @@ export function DnaView() {
           <div className="card p-6">
             <h2 className="font-semibold mb-4">Idiomas</h2>
             <BarList data={dna.languages} />
+          </div>
+        )}
+        {(dna.uses?.length ?? 0) > 0 && (
+          <div className="card p-6">
+            <h2 className="font-semibold mb-4">Pra que você ouve</h2>
+            <BarList data={dna.uses!} />
           </div>
         )}
         {dna.cultures.length > 0 && (

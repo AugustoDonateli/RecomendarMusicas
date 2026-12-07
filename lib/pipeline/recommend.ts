@@ -8,6 +8,7 @@
 import { aiCandidates } from "@/lib/ai/candidates";
 import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
+import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
 import { db, must, toReal } from "@/lib/db/supabase";
 import { getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type TrackRow } from "@/lib/db/catalog";
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
@@ -16,17 +17,20 @@ import { enrichNow } from "@/lib/enrich/queue";
 import { env } from "@/lib/env";
 import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, trackScalars } from "@/lib/features/trackVector";
 import { VOCAB } from "@/lib/features/vocabulary";
+import { backgroundVectors, lookalikeVectors, presenceOf } from "@/lib/model/background";
 import { nearestCluster, type Cluster } from "@/lib/model/clusters";
+import { buildFocusProfile, profileText, type FocusProfile, type Rule } from "@/lib/model/profile";
 import { effectiveScalars, SCALAR_INFO, setScalar, withTargetScalars, type UserSettings } from "@/lib/model/settings";
 import { getLatestDossier } from "@/lib/pipeline/dossier";
 import { ensureModel, getLibrary, getSettings, knownTrackIds, type LibraryItem } from "@/lib/pipeline/learning";
 import { filterCandidates } from "@/lib/reco/filter";
 import { mmrSelect } from "@/lib/reco/mmr";
+import { patternTags } from "@/lib/reco/patternTags";
 import { discoveryOf, rankCandidates, type RankContext } from "@/lib/reco/rank";
 import type { Candidate } from "@/lib/reco/types";
 import { calibrate, type CalibrationBucket } from "@/lib/reco/calibration";
 import { resolveTracks } from "@/lib/spotify/search";
-import { SCALAR_KEYS, type Scalars } from "@/lib/types";
+import { SCALAR_KEYS, type Scalars, type TrackCard } from "@/lib/types";
 import { mulberry32, type Rng } from "@/lib/util/random";
 import { clamp, normalizeArtist, trackKey } from "@/lib/util/text";
 import type { Dossier } from "@/lib/ai/dossier";
@@ -58,7 +62,21 @@ export type RecItem = {
   scalars: Scalars;
 };
 
-export type RecommendResult = { batchId: string; items: RecItem[]; note: string | null; stats: Record<string, number> };
+/** O padrão que o site encontrou numa playlist (ou num dos seus lados), para mostrar na tela. */
+export type PatternInfo = {
+  kind: "playlist" | "lado";
+  name: string;
+  size: number;
+  theme: string | null; // o fio condutor, nas palavras da IA
+  purpose: string | null;
+  rules: string[]; // regras medidas: "pra jogar (60% das faixas, contra 8% nas vizinhas)"
+  traits: string[];
+  avoid: string[];
+  tags: string[]; // tags do Last.fm usadas para garimpar
+  confidence: number | null;
+};
+
+export type RecommendResult = { batchId: string; items: RecItem[]; note: string | null; stats: Record<string, number>; pattern: PatternInfo | null };
 export type Progress = (message: string, pct: number) => void;
 
 type Raw = {
@@ -179,16 +197,78 @@ async function averageScalars(ids: string[]): Promise<Scalars> {
   return Object.fromEntries(Object.entries(sums).map(([k, [sum, n]]) => [k, sum / n]));
 }
 
-function shortCard(c: Candidate): string {
-  const tags = (c.card.tags?.length ? c.card.tags : c.card.artistTags ?? []).slice(0, 5).map((t) => t.name).join(", ");
-  const ai = c.card.ai;
+/** Uma linha por faixa para a IA: artista, ano, tags, ouvintes e a descrição (vocal, uso, contexto…). */
+function cardLine(card: TrackCard, artists: string[] = card.artists, name: string = card.name): string {
+  const tags = (card.tags?.length ? card.tags : card.artistTags ?? []).slice(0, 5).map((t) => t.name).join(", ");
+  const ai = card.ai;
   const desc = ai
-    ? [ai.vocal_gender !== "unknown" ? `vocal ${ai.vocal_gender}` : "", ai.vocal_styles?.join("/"), ai.production, ai.moods?.join("/"), ai.scene, ai.cultural_contexts?.map((x) => `${x.type}${x.year ? " " + x.year : ""}`).join("/")]
+    ? [
+        ai.vocal_gender !== "unknown" ? `vocal ${ai.vocal_gender}` : "",
+        ai.vocal_styles?.join("/"),
+        ai.production?.join("/"),
+        ai.moods?.join("/"),
+        ai.scene,
+        ai.use_contexts?.length ? `uso: ${ai.use_contexts.join("/")}` : "",
+        ai.cultural_contexts?.map((x) => `${x.type}${x.year ? " " + x.year : ""}`).join("/"),
+        ai.notable ? `nota: ${ai.notable}` : "",
+      ]
         .filter(Boolean)
         .join("; ")
     : "";
-  const listeners = c.card.listeners != null ? `${Math.round(c.card.listeners / 1000)}k ouvintes` : "?";
-  return `${c.artists.join(", ")} – ${c.name} | ${c.card.releaseYear ?? "?"} | ${tags || "-"} | ${listeners} | ${desc || "-"}`;
+  const listeners = card.listeners != null ? `${Math.round(card.listeners / 1000)}k ouvintes` : "?";
+  return `${artists.join(", ")} – ${name} | ${card.releaseYear ?? "?"} | ${tags || "-"} | ${listeners} | ${desc || "-"}`;
+}
+
+const shortCard = (c: Candidate) => cardLine(c.card, c.artists, c.name);
+
+// ── Foco num conjunto (playlist ou um lado): o que o DEFINE ─────────────
+
+type SetFocus = {
+  kind: "playlist" | "lado";
+  name: string;
+  weight: number;
+  members: number[][];
+  memberCards: TrackCard[];
+  rest: number[][];
+  background: number[][];
+  lookalikes: number[][];
+  profile: FocusProfile;
+  /** Regras do primeiro modelo (contra o resto da biblioteca e música em geral): as mais legíveis. */
+  firstRules: Rule[];
+  theme: SetTheme | null;
+};
+
+const ruleLine = (r: Rule, contrast: FocusProfile["contrast"]) =>
+  `${r.label} — ${Math.round(r.share * 100)}% das faixas (contra ${Math.round(r.contrastShare * 100)}% ${contrast === "candidatas" ? "nas candidatas parecidas" : "fora do conjunto"})`;
+
+/**
+ * Treina um modelo só do conjunto: as faixas dele contra o resto da sua biblioteca, música em
+ * geral e "parecidas no gênero". Com isso aparece o fio condutor (uso, época, viral, idioma…).
+ */
+async function prepareFocus(kind: SetFocus["kind"], name: string, memberIds: string[], restIds: string[], weight: number): Promise<SetFocus | null> {
+  const ids = memberIds.slice(0, 400);
+  const [cards, memberVecs, restVecs] = await Promise.all([getCards(ids), getVectors(ids), getVectors(restIds.slice(0, 600))]);
+  const members = ids.map((id) => memberVecs.get(id)).filter((v): v is number[] => !!v);
+  if (members.length < 5) return null;
+  const memberCards = ids.map((id) => cards.get(id)?.card).filter((c): c is TrackCard => !!c);
+  const presence = presenceOf(memberCards);
+  const background = backgroundVectors(300, presence);
+  const lookalikes = lookalikeVectors(memberCards, 300, presence);
+  const rest = [...restVecs.values()];
+  const profile = buildFocusProfile({ members, rest, background, lookalikes });
+  return { kind, name, weight, members, memberCards, rest, background, lookalikes, profile, firstRules: profile.rules, theme: null };
+}
+
+/** Refaz o modelo do conjunto usando as candidatas desta lista como "vizinhas sem rótulo". */
+function refitFocus(f: SetFocus, cands: Candidate[]): void {
+  if (cands.length < 10) return;
+  f.profile = buildFocusProfile({ members: f.members, rest: f.rest, background: f.background, lookalikes: f.lookalikes, unlabeled: cands.map((c) => c.vector) });
+}
+
+function focusText(f: SetFocus): string {
+  const parts = [`Padrão medido nas ${f.profile.size} faixas: ${profileText(f.profile) || "(sem traços fortes)"}`];
+  if (f.theme) parts.push(themeText(f.theme));
+  return parts.join("\n");
 }
 
 /** Por que o modelo gostou: as características que mais somaram para esta faixa. */
@@ -237,6 +317,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let modeText = "";
   let explorationScale = 1;
   let hypothesisSlots = 2;
+  let focus: SetFocus | null = null;
   const excludeIds = new Set<string>();
   const pickSeeds = (items: LibraryItem[], k: number) => weightedSample(items, (l) => l.affinity, k, rng).map((l) => libRows.get(l.trackId)).filter((t): t is TrackRow => !!t);
 
@@ -272,6 +353,11 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     if (!items.length) throw new Error("Essa playlist está vazia ou não foi importada.");
     const lib = items.map((i) => ({ trackId: i.track_id, affinity: Math.max(0.2, i.affinity), sources: i.sources }));
     seeds = pickSeeds(lib, 12);
+    if (seeds.length < 6) {
+      // As faixas da playlist podem não estar na "biblioteca" (ex.: playlist desligada nas fontes).
+      const rows = await getTrackRows(lib.map((l) => l.trackId).slice(0, 200));
+      seeds = weightedSample(lib.filter((l) => rows.has(l.trackId)), (l) => l.affinity, 12, rng).map((l) => rows.get(l.trackId)!);
+    }
     const vecs = await getVectors(lib.map((l) => l.trackId));
     const all = [...vecs.values()];
     if (all.length) targetVector = all[0].map((_, i) => all.reduce((s, v) => s + v[i], 0) / all.length);
@@ -282,10 +368,16 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     targetWeight = 0.6;
     explorationScale = 0.8;
     lib.forEach((l) => excludeIds.add(l.trackId));
+    progress("Descobrindo o padrão da playlist (o que a define)…", 8);
+    const inPlaylist = new Set(lib.map((l) => l.trackId));
+    const restIds = [...library].filter((l) => !inPlaylist.has(l.trackId)).sort((a, b) => b.affinity - a.affinity).map((l) => l.trackId);
+    focus = await prepareFocus("playlist", pl?.name ?? "sem nome", lib.map((l) => l.trackId), restIds, 0.9);
+    // Com o modelo da playlist, a "média" dela vira só um desempate (ela borrava padrões como "pra jogar").
+    if (focus) targetWeight = 0.1;
     modeText = `Completar a playlist "${pl?.name ?? "sem nome"}" (${items.length} faixas). Exemplos: ${seeds
       .slice(0, 8)
       .map((s) => `${s.artist_names[0]} – ${s.name}`)
-      .join("; ")}. As novas faixas devem caber naturalmente nela.`;
+      .join("; ")}. As novas faixas devem caber naturalmente nela: siga o FIO CONDUTOR (o que define a playlist), que pode ser o uso, um momento cultural, a época ou o idioma — não só o gênero.`;
   } else if (req.mode === "random") {
     const d = clamp(Math.round(req.distance ?? 5), 1, 10);
     settings = setScalar(settings, "discovery", { value: d / 10, mode: "locked" });
@@ -314,6 +406,9 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         settings = withTargetScalars(settings, await averageScalars(pool.slice(0, 300).map((l) => l.trackId)));
         targetVector = cluster.centroid;
         targetWeight = 0.55;
+        const inSide = new Set(pool.map((l) => l.trackId));
+        focus = await prepareFocus("lado", cluster.name ?? cluster.label, pool.map((l) => l.trackId), top.filter((l) => !inSide.has(l.trackId)).map((l) => l.trackId), 0.6);
+        if (focus) targetWeight = 0.25;
       }
     }
     seeds = pickSeeds(pool, 12);
@@ -321,6 +416,16 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     modeText = name ? `Pelo meu estilo, focando no meu lado "${name}" (${cluster!.label}).` : "Pelo meu estilo: o melhor do meu gosto atual, cobrindo meus diferentes lados musicais.";
   }
   stats.seeds = seeds.length;
+
+  // O fio condutor do conjunto, nas palavras da IA (lê o nome, as faixas e o padrão medido).
+  if (focus && env.hasAnthropic()) {
+    progress("A IA está lendo a playlist para entender o fio condutor…", 10);
+    const lines = weightedSample(focus.memberCards, () => 1, 60, rng).map((c) => cardLine(c));
+    focus.theme = await safe(analyzeSet({ userId, name: focus.name, kind: focus.kind, trackLines: lines, profileText: profileText(focus.profile) }), null);
+  }
+  if (focus) stats.focus_rules = focus.profile.rules.length;
+  // O texto do modo, com o padrão do conjunto (atualizado quando o modelo do conjunto é refeito).
+  const modeWithFocus = () => (focus ? `${modeText}\n${focusText(focus)}` : modeText);
 
   // ── 2) Candidatas ──
   progress("Garimpando candidatas em várias fontes (Last.fm, Deezer, IA)…", 12);
@@ -384,6 +489,16 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     );
   })();
 
+  // Garimpo pelo padrão: as regras claras (ex.: "pra jogar", "anos 80") e as tags da IA viram buscas por tag.
+  const minedTags = focus ? patternTags(focus.profile.rules, focus.theme?.lastfm_tags ?? []) : [];
+  const patternTask = (async () => {
+    if (!minedTags.length) return;
+    const lists = await Promise.all(minedTags.map((t) => safe(tagTopTracks(t.tag, 40, 1 + Math.floor(rng() * 2)), [])));
+    lists.forEach((list, i) =>
+      list.forEach((t, j) => raw.add(t.artist, t.title, 0.55 * (1 - j / 80), "pattern_tag", { seed: `Segue o padrão “${minedTags[i].label}” da ${focus!.kind === "playlist" ? "playlist" : "lado"}` })),
+    );
+  })();
+
   const tagTask = (async () => {
     if (!(req.mode === "random" && (req.distance ?? 5) >= 7) && req.mode !== "surprise") return;
     // Tags vizinhas, mas não as centrais do seu gosto.
@@ -398,14 +513,14 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     if (!env.hasAnthropic()) return;
     const sample = [...libRows.values()].slice(0, 120).map((t) => `${t.artist_names[0]} – ${t.name}`);
     const sugg = await safe(
-      aiCandidates({ userId, dossier, modeText, preferencesText: preferencesText(settings), knownArtists, knownSample: sample, count: req.mode === "surprise" ? 40 : 25 }),
+      aiCandidates({ userId, dossier, modeText: modeWithFocus(), preferencesText: preferencesText(settings), knownArtists, knownSample: sample, count: req.mode === "surprise" ? 40 : 25 }),
       [],
     );
     sugg.forEach((s) => raw.add(s.artist, s.title, 0.7, "ai", { why: s.why, hypothesisId: s.hypothesis_id, clusterId: s.cluster_id }));
   })();
 
   // Uma fonte falhar não derruba as outras.
-  await Promise.all([lastfmTask, artistTask, tagTask, aiTask].map((t) => safe(t, undefined)));
+  await Promise.all([lastfmTask, artistTask, patternTask, tagTask, aiTask].map((t) => safe(t, undefined)));
   stats.raw = raw.map.size;
 
   // Pré-filtro barato (antes de gastar buscas no Spotify).
@@ -489,7 +604,20 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   ) as { track_id: string }[];
   const negVecs = [...(await getVectors([...new Set(negIds.map((n) => n.track_id))])).values()];
   const negativeCentroid = negVecs.length >= 3 ? negVecs[0].map((_, i) => negVecs.reduce((s, v) => s + v[i], 0) / negVecs.length) : null;
-  const rankCtx = (): RankContext => ({ posterior: model.posterior, settings, clusters, targetClusterId, targetVector, targetWeight, negativeCentroid, rng: mulberry32(seed), explorationScale });
+  const rankCtx = (): RankContext => ({
+    posterior: model.posterior,
+    settings,
+    clusters,
+    targetClusterId,
+    targetVector,
+    targetWeight,
+    negativeCentroid,
+    focus: focus ? { posterior: focus.profile.posterior, weight: focus.weight } : null,
+    rng: mulberry32(seed),
+    explorationScale,
+  });
+  // As candidatas reais (sem rótulo) ensinam ao modelo do conjunto o que NÃO basta (ex.: só o gênero).
+  if (focus) refitFocus(focus, cands);
   let ranked = rankCandidates(cands, rankCtx());
 
   // A IA descreve as melhores que ainda não têm descrição (vocal, produção, contexto cultural…).
@@ -506,6 +634,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         // Com a descrição da IA (idioma, "feita por IA"…), os filtros rodam de novo.
         const refreshed = filterCandidates(await buildCandidates(fresh.filter((x) => keptIds.has(x.t.spotify_id))), filterCtx);
         stats.filtered_after_ai = refreshed.stats.language + refreshed.stats.ai;
+        if (focus) refitFocus(focus, refreshed.kept);
         ranked = rankCandidates(refreshed.kept, rankCtx());
       }
     }
@@ -524,7 +653,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       const res = await rerank({
         userId,
         dossier,
-        modeText,
+        modeText: modeWithFocus(),
         preferencesText: preferencesText(settings),
         calibrationText: calibrationText(buckets),
         candidateLines: pool.map((c, i) => `c${i} | ${shortCard(c)} | modelo ${Math.round((c.predicted ?? 0) * 100)}% | ${c.sources.join("+")}${c.seed ? ` (${c.seed})` : ""}${c.why ? ` [IA: ${c.why}]` : ""}${c.hypothesisId ? ` {testa ${c.hypothesisId}}` : ""}`),
@@ -566,8 +695,25 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
 
   // ── 8) Calibração + salvar ──
   progress("Salvando a lista…", 94);
+  const pattern: PatternInfo | null = focus
+    ? {
+        kind: focus.kind,
+        name: focus.name,
+        size: focus.profile.size,
+        theme: focus.theme?.theme ?? null,
+        purpose: focus.theme?.purpose ?? null,
+        rules: [
+          ...focus.firstRules.map((r) => ruleLine(r, "resto")),
+          ...focus.profile.rules.filter((r) => !focus!.firstRules.some((f) => f.i === r.i)).map((r) => ruleLine(r, focus!.profile.contrast)),
+        ].slice(0, 5),
+        traits: focus.profile.traits.map((t) => t.label),
+        avoid: focus.profile.avoid.map((t) => t.label),
+        tags: minedTags.map((t) => t.tag),
+        confidence: focus.theme?.confidence ?? null,
+      }
+    : null;
   const batch = must(
-    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.mode, params: { ...req, note, stats } }).select("id").single(),
+    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.mode, params: { ...req, note, stats, pattern } }).select("id").single(),
     "salvar lote",
   ) as { id: string };
   const trackRows = await getTrackRows(picks.map((p) => p.c.trackId));
@@ -615,5 +761,5 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     };
   });
   progress("Pronto!", 100);
-  return { batchId: batch.id, items, note, stats };
+  return { batchId: batch.id, items, note, stats, pattern };
 }

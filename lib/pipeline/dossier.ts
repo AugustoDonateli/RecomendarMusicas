@@ -2,10 +2,10 @@
 
 import { writeDossier, type Dossier } from "@/lib/ai/dossier";
 import { db, must } from "@/lib/db/supabase";
-import { getCards } from "@/lib/db/catalog";
+import { getCards, getVectors } from "@/lib/db/catalog";
 import { env } from "@/lib/env";
 import { FEATURE_LABELS, FEATURE_SEGMENT } from "@/lib/features/trackVector";
-import { topWeights } from "@/lib/model/bayesLogistic";
+import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { computeDna, dnaToText } from "@/lib/pipeline/dna";
 import { ensureModel, getEvents, getLibrary, saveClusterNames } from "@/lib/pipeline/learning";
 import { SIGNAL_LABELS, isSignalType } from "@/lib/pipeline/signals";
@@ -63,7 +63,9 @@ export async function refreshDossier(userId: string): Promise<StoredDossier | nu
     })
     .join("\n");
 
-  const w = topWeights(model.posterior, FEATURE_LABELS, 12, (i) => FEATURE_SEGMENT[i] === "bias");
+  const vecs = await getVectors(library.map((l) => l.trackId));
+  const weighted = library.filter((l) => vecs.has(l.trackId)).map((l) => ({ x: vecs.get(l.trackId)!, w: l.affinity }));
+  const w = weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 12, (i) => FEATURE_SEGMENT[i] === "bias");
   const weightsText = [
     `Puxa pra cima: ${w.positive.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,
     `Puxa pra baixo: ${w.negative.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,

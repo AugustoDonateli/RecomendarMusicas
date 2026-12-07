@@ -20,13 +20,25 @@ export type Dna = {
   vocals: Share[];
   moods: Share[];
   cultures: (Share & { years: number[] })[];
+  uses: Share[];
   topArtists: Share[];
 };
 
 const LANG_PT: Record<string, string> = { pt: "português", en: "inglês", es: "espanhol", ko: "coreano", ja: "japonês", fr: "francês", other: "outros", instrumental: "instrumental" };
 const VOCAL_PT: Record<string, string> = { female: "feminino", male: "masculino", mixed: "misto", none: "sem vocal" };
 const MOOD_PT: Record<string, string> = { melancholic: "melancólico", euphoric: "eufórico", chill: "tranquilo", aggressive: "agressivo", romantic: "romântico", nostalgic: "nostálgico", dark: "sombrio", uplifting: "pra cima" };
-const CULTURE_PT: Record<string, string> = { tiktok_viral: "viral no TikTok", soundtrack: "trilha de filme/série", meme: "meme", anime: "anime", gaming: "games", classic_hit: "clássico", underground_scene: "cena underground" };
+const CULTURE_PT: Record<string, string> = {
+  tiktok_viral: "viral no TikTok",
+  soundtrack: "trilha de filme/série",
+  meme: "meme",
+  anime: "anime",
+  gaming: "música de games",
+  classic_hit: "clássico",
+  underground_scene: "cena underground",
+  sports: "esporte/torcida",
+  seasonal: "data comemorativa",
+};
+const USE_PT: Record<string, string> = { gaming: "pra jogar", workout: "pra treinar", focus: "pra estudar/focar", driving: "pra dirigir", party: "pra festa", relax: "pra relaxar", sleep: "pra dormir", romance: "a dois" };
 
 function shares(counts: Map<string, number>, total: number, k = 10): Share[] {
   return [...counts.entries()]
@@ -50,6 +62,7 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
   const moods = new Map<string, number>();
   const cultures = new Map<string, number>();
   const cultureYears = new Map<string, Map<number, number>>();
+  const uses = new Map<string, number>();
   const artists = new Map<string, number>();
   const audioSum = { energy: [0, 0], valence: [0, 0], danceability: [0, 0], acousticness: [0, 0] } as Record<string, [number, number]>;
   const bpms: number[] = [];
@@ -92,6 +105,7 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
       add(langs, LANG_PT[ai.language] ?? ai.language, w);
       if (ai.vocal_gender !== "unknown") add(vocals, VOCAL_PT[ai.vocal_gender] ?? ai.vocal_gender, w);
       for (const m of ai.moods) add(moods, MOOD_PT[m] ?? m, w / Math.max(1, ai.moods.length));
+      for (const u of ai.use_contexts ?? []) add(uses, USE_PT[u] ?? u, w);
       for (const c of ai.cultural_contexts) {
         if (c.confidence < 0.5) continue;
         const label = CULTURE_PT[c.type] ?? c.type;
@@ -124,6 +138,7 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
       ...s,
       years: [...(cultureYears.get(s.label)?.entries() ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([y]) => y),
     })),
+    uses: shares(uses, aiDen, 8),
     topArtists: shares(artists, total, 12),
   };
 }
@@ -141,6 +156,7 @@ export function dnaToText(d: Dna): string {
     `Idiomas: ${fmt(d.languages)}`,
     `Vocal: ${fmt(d.vocals)}`,
     `Humores: ${fmt(d.moods)}`,
+    `Usos (para que você ouve): ${fmt(d.uses ?? [])}`,
     `Contextos culturais: ${d.cultures.map((c) => `${c.label} ${c.pct}%${c.years.length ? ` (${c.years.join("/")})` : ""}`).join(", ")}`,
     `Artistas centrais: ${fmt(d.topArtists)}`,
   ].join("\n");

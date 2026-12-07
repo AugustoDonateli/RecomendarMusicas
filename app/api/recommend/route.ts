@@ -3,7 +3,7 @@ import { z } from "zod";
 import { HttpError, ndjson, readJson, requireUser, route } from "@/lib/api";
 import { db, must } from "@/lib/db/supabase";
 import { getTrackRows } from "@/lib/db/catalog";
-import { recommend } from "@/lib/pipeline/recommend";
+import { recommend, type PatternInfo } from "@/lib/pipeline/recommend";
 
 export const maxDuration = 300;
 
@@ -32,7 +32,7 @@ export const GET = route(async (req: NextRequest) => {
   const batch = must(await db().from("recommendation_batches").select("id, mode, params, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(1).maybeSingle(), "ler lote") as {
     id: string;
     mode: string;
-    params: { note?: string | null } | null;
+    params: { note?: string | null; pattern?: PatternInfo | null } | null;
     created_at: string;
   } | null;
   if (!batch) return { batch: null };
@@ -46,7 +46,7 @@ export const GET = route(async (req: NextRequest) => {
   }[];
   const tracks = await getTrackRows(recs.map((r) => r.track_id));
   return {
-    batch: { id: batch.id, mode: batch.mode, note: batch.params?.note ?? null, createdAt: batch.created_at },
+    batch: { id: batch.id, mode: batch.mode, note: batch.params?.note ?? null, pattern: batch.params?.pattern ?? null, createdAt: batch.created_at },
     items: recs.map((r) => {
       const t = tracks.get(r.track_id);
       return {

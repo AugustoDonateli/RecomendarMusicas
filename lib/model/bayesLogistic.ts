@@ -197,6 +197,25 @@ export function scoreWith(weights: ArrayLike<number>, x: ArrayLike<number>): num
 }
 
 /** As dimensões que mais pesam (positiva e negativamente) — "o que pesa pra você". */
+/**
+ * O que mais pesa NUM CONJUNTO (ex.: a sua biblioteca): peso × fração (ponderada) das faixas
+ * que têm o traço. Sem isso, um traço raro com peso alto (8 faixas de metal numa playlist de
+ * jogo) apareceria como "o que mais pesa no seu gosto".
+ */
+export function weightsByImpact(post: Posterior, labels: string[], items: { x: number[]; w: number }[], k = 8, skip: (i: number) => boolean = () => false) {
+  const total = items.reduce((s, it) => s + it.w, 0) || 1;
+  const share = post.mean.map((_, i) => items.reduce((s, it) => s + (it.x[i] > 0.3 ? it.w : 0), 0) / total);
+  const base = topWeights(post, labels, post.mean.length, skip);
+  return {
+    positive: base.positive
+      .map((d) => ({ ...d, share: share[d.i] }))
+      .filter((d) => d.share >= 0.05)
+      .sort((a, b) => b.weight * b.share - a.weight * a.share)
+      .slice(0, k),
+    negative: base.negative.slice(0, k),
+  };
+}
+
 export function topWeights(post: Posterior, labels: string[], k = 8, skip: (i: number) => boolean = () => false) {
   const items = post.mean
     .map((m, i) => ({ i, label: labels[i], weight: m, certainty: Math.sqrt(post.precision[i]) }))

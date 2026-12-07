@@ -87,7 +87,7 @@ export const VOCAB: VocabEntry[] = [
   { id: "sad", label: "triste", aliases: ["sad", "melancholic", "melancholy", "depressing", "heartbreak", "sad songs", "melancolia", "triste"] },
   { id: "happy", label: "alegre", aliases: ["happy", "feel good", "upbeat", "cheerful", "fun"] },
   { id: "chill", label: "chill", aliases: ["chill", "chillout vibes", "relaxing", "mellow", "calm", "relax"] },
-  { id: "energetic", label: "enérgico", aliases: ["energetic", "workout", "gym", "hype", "pump up", "intense"] },
+  { id: "energetic", label: "enérgico", aliases: ["energetic", "hype", "pump up", "intense"] },
   { id: "romantic", label: "romântico", aliases: ["romantic", "love", "love songs", "romance", "sensual", "sexy"] },
   { id: "dark", label: "sombrio", aliases: ["dark", "gothic", "goth", "haunting", "atmospheric"] },
   { id: "dreamy", label: "etéreo", aliases: ["dreamy", "beautiful", "ethereal vibes", "spacey", "hazy"] },
@@ -102,6 +102,14 @@ export const VOCAB: VocabEntry[] = [
   { id: "male_vocals", label: "vocal masculino", aliases: ["male vocalists", "male vocalist", "male vocals"] },
   { id: "viral", label: "viral", aliases: ["tiktok", "tik tok", "viral", "tiktok viral", "reels", "trending", "meme"] },
   { id: "cover", label: "cover/versão", aliases: ["cover", "covers", "cover song", "remake"] },
+  // ── Uso (para que a comunidade diz que a música serve) ──
+  { id: "workout", label: "academia", aliases: ["workout", "gym", "training", "running", "run", "fitness", "academia", "treino", "motivation", "beast mode"] },
+  { id: "gaming", label: "gamer", aliases: ["gaming", "gaming music", "music for gaming", "gamer", "games", "game", "jogos"] },
+  { id: "study", label: "estudo/foco", aliases: ["study", "studying", "study music", "focus", "concentration", "work music", "estudar", "estudo", "reading"] },
+  { id: "sleep", label: "sono", aliases: ["sleep", "sleeping", "sleep music", "lullaby", "dormir", "bedtime"] },
+  { id: "driving", label: "estrada", aliases: ["driving", "road trip", "driving music", "car music", "night drive", "cruising"] },
+  { id: "sports", label: "esporte/torcida", aliases: ["sports", "stadium", "anthem", "football", "soccer", "world cup", "copa do mundo", "torcida"] },
+  { id: "holiday", label: "datas festivas", aliases: ["christmas", "xmas", "natal", "carnaval", "carnival", "festa junina", "halloween", "new year"] },
 ];
 
 export const VOCAB_SIZE = VOCAB.length;

@@ -20,6 +20,18 @@ type RecItem = {
   clusterName: string | null;
 };
 type Mode = "style" | "track" | "playlist" | "random" | "surprise";
+type Pattern = {
+  kind: "playlist" | "lado";
+  name: string;
+  size: number;
+  theme: string | null;
+  purpose: string | null;
+  rules: string[];
+  traits: string[];
+  avoid: string[];
+  tags: string[];
+  confidence: number | null;
+};
 type Feedback = { thumb?: 1 | -1; known?: boolean; played?: boolean };
 type SearchHit = { id: string; name: string; artists: string[]; image: string | null; year: string | null };
 
@@ -47,6 +59,7 @@ export function Discover() {
 
   const [items, setItems] = useState<RecItem[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  const [pattern, setPattern] = useState<Pattern | null>(null);
   const [progress, setProgress] = useState<{ message: string; pct: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
@@ -78,11 +91,12 @@ export function Discover() {
         }
       })
       .catch((e) => setError(e.message));
-    getJson<{ items?: RecItem[]; batch: { note: string | null } | null }>("/api/recommend")
+    getJson<{ items?: RecItem[]; batch: { note: string | null; pattern?: Pattern | null } | null }>("/api/recommend")
       .then((r) => {
         if (r.items?.length) {
           setItems(r.items);
           setNote(r.batch?.note ?? null);
+          setPattern(r.batch?.pattern ?? null);
           setSelected(new Set(r.items.map((i) => i.recommendationId)));
           setPlaylistName(`Descobertas · ${new Date().toLocaleDateString("pt-BR")}`);
         }
@@ -129,6 +143,7 @@ export function Discover() {
     setError(null);
     setSaved(null);
     setNote(null);
+    setPattern(null);
     setProgress({ message: "Começando…", pct: 1 });
     const body: Record<string, unknown> = { mode };
     if (mode === "style") body.clusterId = clusterId;
@@ -149,6 +164,7 @@ export function Discover() {
           const list = m.items as RecItem[];
           setItems(list);
           setNote((m.note as string | null) ?? null);
+          setPattern((m.pattern as Pattern | null) ?? null);
           setFeedback({});
           setSelected(new Set(list.map((i) => i.recommendationId)));
           const label = MODES.find((x) => x.id === mode)?.label ?? "Descobertas";
@@ -356,6 +372,8 @@ export function Discover() {
         </div>
       )}
 
+      {pattern && <PatternCard p={pattern} />}
+
       {note && <p className="mt-8 text-muted italic">“{note}”</p>}
 
       <ul className="mt-4 space-y-3">
@@ -458,5 +476,44 @@ export function Discover() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** "O padrão que encontrei": o que define a playlist (ou o lado), medido e nas palavras da IA. */
+function PatternCard({ p }: { p: Pattern }) {
+  const has = p.theme || p.rules.length || p.traits.length;
+  return (
+    <section className="card p-5 mt-6" aria-label="O padrão que encontrei">
+      <div className="text-xs uppercase tracking-wider text-muted">
+        O padrão que encontrei {p.kind === "playlist" ? "na playlist" : "nesse lado"} “{p.name}” · {p.size} faixas
+      </div>
+      {!has && <p className="mt-2 text-sm text-muted">Nenhum padrão forte além do estilo geral: segui o clima e o gênero das faixas.</p>}
+      {p.theme && (
+        <p className="mt-2 text-lg font-medium">
+          {p.theme}
+          {p.purpose && <span className="text-muted font-normal"> · {p.purpose}</span>}
+        </p>
+      )}
+      {p.rules.length > 0 && (
+        <ul className="mt-3 space-y-1 text-sm">
+          {p.rules.map((r) => (
+            <li key={r}>
+              <span className="text-accent">●</span> {r}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(p.traits.length > 0 || p.avoid.length > 0) && (
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {p.traits.map((t) => (
+            <span key={t} className="chip !cursor-default">{t}</span>
+          ))}
+          {p.avoid.map((t) => (
+            <span key={t} className="chip !cursor-default opacity-70">sem {t}</span>
+          ))}
+        </div>
+      )}
+      {p.tags.length > 0 && <p className="mt-3 text-xs text-muted">Também garimpei por: {p.tags.join(", ")}.</p>}
+    </section>
   );
 }

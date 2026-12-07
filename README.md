@@ -47,8 +47,9 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
    - energia, clima e dançabilidade (ReccoBeats);
    - BPM (Deezer) e ano do primeiro lançamento (MusicBrainz);
    - quão nichada ela é;
-   - o que a IA descreve: tipo de vocal, produção, humor, cena, idioma e contexto cultural
-     (ex.: *viralizou no TikTok em 2020*).
+   - o que a IA descreve: tipo de vocal, produção, humor, cena, idioma, contexto cultural
+     (ex.: *viralizou no TikTok em 2020*, *trilha de jogo*) e **para que se ouve**
+     (pra jogar, treinar, estudar, dirigir, festa, relaxar, dormir, a dois).
 2. **Um modelo só seu.** Uma regressão logística bayesiana que aprende com cada sinal e sabe o quanto ainda
    não sabe. Ela usa *Thompson sampling* para testar coisas novas na medida certa.
 3. **Sinais sutis.** O site aprende sem você precisar avaliar nada:
@@ -63,6 +64,13 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
    ele respeita. Com o cadeado, ninguém muda.
 5. **Um cientista do seu gosto.** A cada ~25 sinais o Claude reescreve um dossiê com padrões e hipóteses.
    Duas vagas de cada lista testam essas hipóteses, e o resultado confirma ou derruba cada uma.
+6. **O fio condutor de cada playlist.** Em "completar playlist" (e num dos seus lados), o site treina um
+   modelo **só daquele conjunto**. Ele compara a playlist com o resto da sua biblioteca, com música em geral,
+   com faixas "parecidas no gênero" e com as próprias candidatas. Assim aparece o que **define** a playlist,
+   mesmo quando não é o gênero: *pra jogar*, *viralizou em 2020*, *anos 80*, *em espanhol*, *aberturas de anime*.
+   - As regras claras viram buscas por tag no Last.fm. Exemplo: *pra jogar* → `gaming`.
+   - O Claude lê o nome e as faixas e diz o tema com as próprias palavras.
+   - Tudo isso aparece no cartão **"O padrão que encontrei"**.
 
 Pipeline de cada lista:
 
@@ -167,8 +175,8 @@ Abra **<http://127.0.0.1:3000>**. Use esse endereço, não `localhost`, senão o
 
 | Página | O que tem |
 |---|---|
-| **Descobrir** | 5 modos: pelo meu estilo (ou um dos seus "lados"), tipo essa música, completar playlist, aleatório (distância de 1 a 10) e surpreenda-me. Player embutido que mede a escuta, 👍/👎, "já conheço" e **Salvar no Spotify**. |
-| **Seu DNA** | Resumo da IA, padrões com % de cobertura, seus lados musicais, hipóteses (em teste, confirmadas ou derrubadas), o que pesa pra você, gêneros, décadas, nicho, som, humores, idiomas e contexto cultural. |
+| **Descobrir** | 5 modos: pelo meu estilo (ou um dos seus "lados"), tipo essa música, completar playlist, aleatório (distância de 1 a 10) e surpreenda-me. No modo playlist, o cartão "O padrão que encontrei" mostra o fio condutor. Player embutido que mede a escuta, 👍/👎, "já conheço" e **Salvar no Spotify**. |
+| **Seu DNA** | Resumo da IA, padrões com % de cobertura, seus lados musicais, hipóteses (em teste, confirmadas ou derrubadas), o que pesa pra você, gêneros, décadas, nicho, som, humores, idiomas, pra que você ouve e contexto cultural. |
 | **Precisão** | Semana a semana: ouvidas até o fim, puladas, salvas e ouvidas depois no Spotify. Previsto vs. real (calibração), um teste offline e o custo da IA. |
 | **Configurações** | Controles automático/manual/travado, artistas e gêneros excluídos, idiomas, filtro de música feita por IA, quais fontes contam como seu gosto e apagar seus dados. |
 
@@ -229,6 +237,13 @@ Comandos úteis:
 
 ```bash
 npm test
+```
+
+Placar de padrões: o motor vê 20 faixas de uma playlist e precisa achar as 10 escondidas no meio de 60
+distratoras (30 delas do mesmo gênero, mas fora do padrão). São 14 tipos de padrão num mundo sintético.
+
+```bash
+PATTERN_REPORT=1 npx vitest run tests/patterns.test.ts --reporter=verbose
 ```
 
 ```bash

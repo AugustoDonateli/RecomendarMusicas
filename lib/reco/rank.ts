@@ -18,6 +18,8 @@ export type RankContext = {
   targetVector?: number[] | null;
   targetWeight?: number;
   negativeCentroid?: number[] | null;
+  /** Modelo de um conjunto (playlist, um lado): o que DEFINE aquele conjunto, e quanto ele pesa (0..1). */
+  focus?: { posterior: Posterior; weight: number } | null;
   /** Para Thompson sampling. Sem rng = ranking pela média (determinístico). */
   rng?: Rng;
   explorationScale?: number;
@@ -38,8 +40,16 @@ export function rankCandidates(cands: Candidate[], ctx: RankContext): Candidate[
     .map((c) => {
       const discovery = discoveryOf(c.vector, ctx.clusters);
       const scalars = { ...c.scalars, discovery };
-      const model = sampled ? scoreWith(sampled, c.vector) : predictProb(ctx.posterior, c.vector);
-      const predicted = predictProb(ctx.posterior, c.vector);
+      let model = sampled ? scoreWith(sampled, c.vector) : predictProb(ctx.posterior, c.vector);
+      let predicted = predictProb(ctx.posterior, c.vector);
+      if (ctx.focus) {
+        // Num modo com foco, "cabe no conjunto" pesa mais que o seu gosto geral.
+        // Pela média (sem o desconto de incerteza, que empurrava para cima faixas com muitos traços raros).
+        const fp = scoreWith(ctx.focus.posterior.mean, c.vector);
+        const fw = clamp(ctx.focus.weight);
+        model = (1 - fw) * model + fw * fp;
+        predicted = (1 - fw) * predicted + fw * fp;
+      }
       let score = model * Math.exp(-settingsPenalty(scalars, ctx.settings));
       score *= 1 + 0.2 * clamp(c.sourceScore);
       if (target) score *= 0.55 + 0.45 * clamp(cosine(c.vector, target.centroid));

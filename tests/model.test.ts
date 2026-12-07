@@ -101,3 +101,15 @@ describe("contraste com música em geral", () => {
     }
   });
 });
+
+describe("o que pesa no gosto (por impacto)", () => {
+  it("um traço raro com peso alto não passa na frente do que domina a biblioteca", async () => {
+    const { weightsByImpact } = await import("@/lib/model/bayesLogistic");
+    const post = { mean: [2.5, 1, -1], precision: [1, 1, 1] };
+    // 8 faixas com o traço raro (0), 92 com o traço comum (1).
+    const items = Array.from({ length: 100 }, (_, i) => ({ x: i < 8 ? [1, 0, 0] : [0, 1, 0], w: i < 8 ? 0.3 : 1 }));
+    const w = weightsByImpact(post, ["metal", "folk", "pagode"], items);
+    expect(w.positive.map((d) => d.label)).toEqual(["folk"]); // metal: 2,6% da biblioteca (ponderada) → fica de fora
+    expect(w.negative.map((d) => d.label)).toEqual(["pagode"]);
+  });
+});

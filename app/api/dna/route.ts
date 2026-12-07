@@ -1,8 +1,8 @@
 import type { NextRequest } from "next/server";
 import { requireUser, route } from "@/lib/api";
-import { getCards } from "@/lib/db/catalog";
+import { getCards, getVectors } from "@/lib/db/catalog";
 import { FEATURE_LABELS, FEATURE_SEGMENT } from "@/lib/features/trackVector";
-import { topWeights } from "@/lib/model/bayesLogistic";
+import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { effectiveScalars, SCALAR_INFO } from "@/lib/model/settings";
 import { computeDna } from "@/lib/pipeline/dna";
 import { getLatestDossier, hypothesisResults, refreshDossier } from "@/lib/pipeline/dossier";
@@ -15,8 +15,9 @@ export const GET = route(async (req: NextRequest) => {
   const library = (await getLibrary(uid)).sort((a, b) => b.affinity - a.affinity).slice(0, 800);
   const cards = await getCards(library.map((l) => l.trackId));
   const items = library.filter((l) => cards.has(l.trackId)).map((l) => ({ card: cards.get(l.trackId)!.card, weight: l.affinity }));
-  const [model, dossier, settings, tests] = await Promise.all([loadModel(uid), getLatestDossier(uid), getSettings(uid), hypothesisResults(uid)]);
-  const weights = model ? topWeights(model.posterior, FEATURE_LABELS, 10, (i) => FEATURE_SEGMENT[i] === "bias") : null;
+  const [model, dossier, settings, tests, vecs] = await Promise.all([loadModel(uid), getLatestDossier(uid), getSettings(uid), hypothesisResults(uid), getVectors(library.map((l) => l.trackId))]);
+  const weighted = library.filter((l) => vecs.has(l.trackId)).map((l) => ({ x: vecs.get(l.trackId)!, w: l.affinity }));
+  const weights = model ? weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 10, (i) => FEATURE_SEGMENT[i] === "bias") : null;
   const effective = effectiveScalars(settings);
   return {
     dna: computeDna(items),

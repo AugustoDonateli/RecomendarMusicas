@@ -9,6 +9,7 @@ import {
   LANGUAGES,
   MOODS,
   PRODUCTIONS,
+  USE_CONTEXTS,
   VOCAL_GENDERS,
   VOCAL_STYLES,
   type AiDescriptors,
@@ -31,6 +32,8 @@ const DescriptorItem = z.object({
     }),
   ),
   scene: z.string().describe("cena/subgênero específico em 1-4 palavras, em inglês (ex.: 'bedroom pop', 'funk mandelão')"),
+  use_contexts: z.array(z.enum(USE_CONTEXTS)).describe("0 a 3 usos em que a faixa costuma ser ouvida"),
+  notable: z.string().nullable().describe("fato marcante e verificável em até ~12 palavras (ex.: 'rádio do GTA San Andreas', 'abertura de Naruto'), ou null"),
   energy: z.number().describe("0 a 1"),
   valence: z.number().describe("0 (triste) a 1 (alegre)"),
   danceability: z.number().describe("0 a 1"),
@@ -48,8 +51,10 @@ Para cada faixa recebida, descreva-a usando EXATAMENTE o vocabulário do schema:
 - production: lofi, polished (mainstream polida), acoustic, electronic, orchestral, live (cru/ao vivo/banda).
 - moods: 1 a 3 humores predominantes.
 - language: idioma principal da letra ("instrumental" se não tiver letra).
-- cultural_contexts: SÓ inclua quando tiver boa evidência. tiktok_viral = viralizou no TikTok/Reels (year = ano em que VIRALIZOU, que pode ser bem depois do lançamento); soundtrack = ficou conhecida por filme/série/novela; meme; anime; gaming; classic_hit = clássico consagrado; underground_scene = parte de uma cena underground.
+- cultural_contexts: SÓ inclua quando tiver boa evidência. tiktok_viral = viralizou no TikTok/Reels (year = ano em que VIRALIZOU, que pode ser bem depois do lançamento); soundtrack = ficou conhecida por filme/série/novela; meme; anime; gaming = É música DE jogo (trilha, rádio de GTA, FIFA, Guitar Hero…); classic_hit = clássico consagrado; underground_scene = parte de uma cena underground; sports = associada a esporte/torcida/Copa; seasonal = ligada a uma data (Natal, Carnaval, festa junina…).
 - scene: o subgênero/cena mais específico possível.
+- use_contexts: para que as pessoas costumam ouvir a faixa (não confunda com cultural_contexts): gaming = boa pra ouvir JOGANDO (ex.: phonk, trap, EDM, rock pesado); workout = treino/academia; focus = estudar/trabalhar; driving = estrada/dirigir; party = festa; relax = relaxar; sleep = dormir; romance = a dois. Deixe vazio se nada for típico.
+- notable: um fato marcante que ajude a achar faixas do mesmo "universo" (jogo, série, novela, evento, trend). Só fatos que você sabe; na dúvida, null.
 - energy/valence/danceability/acousticness: estimativas de 0 a 1.
 - likely_ai_generated: alto apenas se houver indícios de artista fantasma/IA (nomes genéricos, catálogo massivo em playlists de "chill", sem presença real).
 - confidence: alta se você conhece a faixa; baixa se está inferindo pelas tags e pelo artista.
@@ -74,6 +79,8 @@ function toDescriptors(d: z.infer<typeof DescriptorItem>): AiDescriptors {
     language: d.language,
     cultural_contexts: d.cultural_contexts.map((c) => ({ type: c.type, year: c.year ? Math.round(c.year) : null, confidence: clamp(c.confidence) })),
     scene: d.scene.slice(0, 60),
+    use_contexts: [...new Set(d.use_contexts ?? [])].slice(0, 3),
+    notable: d.notable?.trim().slice(0, 120) || null,
     energy: clamp(d.energy),
     valence: clamp(d.valence),
     danceability: clamp(d.danceability),

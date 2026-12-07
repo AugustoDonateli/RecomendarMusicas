@@ -9,7 +9,7 @@
 
 import { buildTrackVector, nicheScore, tempoValue } from "@/lib/features/trackVector";
 import { VOCAB } from "@/lib/features/vocabulary";
-import { CULTURAL_CONTEXTS, LANGUAGES, MOODS, PRODUCTIONS, VOCAL_GENDERS, VOCAL_STYLES, type TrackCard } from "@/lib/types";
+import { CULTURAL_CONTEXTS, LANGUAGES, MOODS, PRODUCTIONS, USE_CONTEXTS, VOCAL_GENDERS, VOCAL_STYLES, type TrackCard } from "@/lib/types";
 import { mulberry32, type Rng } from "@/lib/util/random";
 
 const pick = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
@@ -49,6 +49,8 @@ export function randomCard(rng: Rng, i: number): TrackCard {
       language: pick(rng, LANGUAGES),
       cultural_contexts: rng() < 0.15 ? [{ type: pick(rng, CULTURAL_CONTEXTS), year: 2015 + Math.floor(rng() * 10), confidence: 0.6 }] : [],
       scene: main.aliases[0],
+      use_contexts: some(rng, USE_CONTEXTS, 2),
+      notable: null,
       energy,
       valence: rng(),
       danceability: rng(),
@@ -94,6 +96,37 @@ export function backgroundVectors(n: number, presence: Presence = FULL_PRESENCE)
     if (!keep(presence.tags)) card.tags = card.artistTags = null;
     if (!keep(presence.audio)) card.audio = null;
     if (!keep(presence.tempo)) card.bpm = null;
+    if (!keep(presence.year)) card.releaseYear = null;
+    if (!keep(presence.popularity)) card.listeners = null;
+    if (!keep(presence.ai)) card.ai = null;
+    return buildTrackVector(card);
+  });
+}
+
+/**
+ * "Parecidas no gênero, aleatórias no resto": copiam de faixas do conjunto o que define o
+ * GÊNERO (tags, cena, produção, áudio, BPM) e sorteiam todo o resto (ano, idioma, vocal,
+ * humor, para que serve, se viralizou…). Comparar o conjunto com elas revela o padrão que
+ * vai ALÉM do gênero: "pra jogar", "viralizou em 2020", "anos 80", "em espanhol"…
+ */
+export function lookalikeVectors(members: TrackCard[], n: number, presence: Presence = FULL_PRESENCE): number[][] {
+  if (!members.length) return [];
+  const rng = mulberry32(4242 + members.length);
+  const keep = (p: number) => rng() < p;
+  const jitter = (x: number | undefined) => (typeof x === "number" ? Math.max(0, Math.min(1, x + (rng() - 0.5) * 0.15)) : x);
+  return Array.from({ length: n }, (_, i) => {
+    const m = members[Math.floor(rng() * members.length)];
+    const r = randomCard(rng, 100000 + i);
+    const card: TrackCard = {
+      ...r,
+      tags: m.tags ?? null,
+      artistTags: m.artistTags ?? null,
+      bpm: m.bpm ?? (m.audio?.tempo ? m.audio.tempo : null),
+      audio: m.audio
+        ? { ...m.audio, energy: jitter(m.audio.energy), valence: jitter(m.audio.valence), danceability: jitter(m.audio.danceability), acousticness: jitter(m.audio.acousticness) }
+        : null,
+      ai: r.ai && { ...r.ai, scene: m.ai?.scene ?? r.ai.scene, production: m.ai?.production ?? r.ai.production, energy: m.ai?.energy ?? r.ai.energy, acousticness: m.ai?.acousticness ?? r.ai.acousticness },
+    };
     if (!keep(presence.year)) card.releaseYear = null;
     if (!keep(presence.popularity)) card.listeners = null;
     if (!keep(presence.ai)) card.ai = null;

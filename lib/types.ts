@@ -17,7 +17,9 @@ export const VOCAL_STYLES = ["soft", "powerful", "autotune", "rap", "falsetto"] 
 export const PRODUCTIONS = ["lofi", "polished", "acoustic", "electronic", "orchestral", "live"] as const;
 export const MOODS = ["melancholic", "euphoric", "chill", "aggressive", "romantic", "nostalgic", "dark", "uplifting"] as const;
 export const LANGUAGES = ["pt", "en", "es", "ko", "ja", "fr", "other", "instrumental"] as const;
-export const CULTURAL_CONTEXTS = ["tiktok_viral", "soundtrack", "meme", "anime", "gaming", "classic_hit", "underground_scene"] as const;
+/** Para que a música "serve" (o uso, não o gênero): o que une uma playlist "pra jogar", "pra treinar"… */
+export const USE_CONTEXTS = ["gaming", "workout", "focus", "driving", "party", "relax", "sleep", "romance"] as const;
+export const CULTURAL_CONTEXTS = ["tiktok_viral", "soundtrack", "meme", "anime", "gaming", "classic_hit", "underground_scene", "sports", "seasonal"] as const;
 
 export type VocalGender = (typeof VOCAL_GENDERS)[number];
 export type VocalStyle = (typeof VOCAL_STYLES)[number];
@@ -25,6 +27,7 @@ export type Production = (typeof PRODUCTIONS)[number];
 export type Mood = (typeof MOODS)[number];
 export type Language = (typeof LANGUAGES)[number];
 export type CulturalContext = (typeof CULTURAL_CONTEXTS)[number];
+export type UseContext = (typeof USE_CONTEXTS)[number];
 
 /** O que a IA descreve sobre uma faixa (vocabulário fechado, para virar números). */
 export type AiDescriptors = {
@@ -35,6 +38,10 @@ export type AiDescriptors = {
   language: Language;
   cultural_contexts: { type: CulturalContext; year: number | null; confidence: number }[];
   scene: string;
+  /** Usos típicos (jogar, treinar, estudar…). Opcional: descrições antigas não têm. */
+  use_contexts?: UseContext[];
+  /** Fato marcante e verificável, em texto livre (ex.: "rádio do GTA San Andreas"). */
+  notable?: string | null;
   energy: number;
   valence: number;
   danceability: number;
