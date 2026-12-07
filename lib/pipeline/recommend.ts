@@ -15,11 +15,12 @@ import { getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
 import { artistTopTracks, similarArtists, similarTracks, tagTopTracks } from "@/lib/enrich/lastfm";
 import { enrichNow } from "@/lib/enrich/queue";
-import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, trackScalars } from "@/lib/features/trackVector";
+import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, isHiddenFeature, trackScalars } from "@/lib/features/trackVector";
+import { freeTagContributions, freeTagsOf, type FreeTag } from "@/lib/features/freeTags";
 import { VOCAB } from "@/lib/features/vocabulary";
 import { backgroundVectors, lookalikeVectors, presenceOf } from "@/lib/model/background";
 import { nearestCluster, type Cluster } from "@/lib/model/clusters";
-import { buildFocusProfile, profileText, type FocusProfile, type Rule } from "@/lib/model/profile";
+import { buildFocusProfile, profileText, type FocusProfile, type Rule, type TagRule } from "@/lib/model/profile";
 import { effectiveScalars, SCALAR_INFO, setScalar, withTargetScalars, type UserSettings } from "@/lib/model/settings";
 import { getLatestDossier } from "@/lib/pipeline/dossier";
 import { ensureModel, getLibrary, getSettings, knownTrackIds, type LibraryItem } from "@/lib/pipeline/learning";
@@ -213,6 +214,7 @@ function cardLine(card: TrackCard, artists: string[] = card.artists, name: strin
         ai.use_contexts?.length ? `uso: ${ai.use_contexts.join("/")}` : "",
         ai.cultural_contexts?.map((x) => `${x.type}${x.year ? " " + x.year : ""}`).join("/"),
         ai.notable ? `nota: ${ai.notable}` : "",
+        ai.free_tags?.length ? `marcas: ${ai.free_tags.join("/")}` : "",
       ]
         .filter(Boolean)
         .join("; ")
@@ -231,16 +233,20 @@ type SetFocus = {
   weight: number;
   members: number[][];
   memberCards: TrackCard[];
+  /** Marcas livres das faixas do conjunto (para as regras de marca). */
+  memberTags: FreeTag[][];
   rest: number[][];
   background: number[][];
   lookalikes: number[][];
   profile: FocusProfile;
   /** Regras do primeiro modelo (contra o resto da biblioteca e música em geral): as mais legíveis. */
   firstRules: Rule[];
+  /** O mesmo para as marcas livres (ex.: “letra sobre saudade” em 60% das faixas). */
+  firstTagRules: TagRule[];
   theme: SetTheme | null;
 };
 
-const ruleLine = (r: Rule, contrast: FocusProfile["contrast"]) =>
+const ruleLine = (r: { label: string; share: number; contrastShare: number }, contrast: FocusProfile["contrast"]) =>
   `${r.label} — ${Math.round(r.share * 100)}% das faixas (contra ${Math.round(r.contrastShare * 100)}% ${contrast === "candidatas" ? "nas candidatas parecidas" : "fora do conjunto"})`;
 
 /**
@@ -249,7 +255,8 @@ const ruleLine = (r: Rule, contrast: FocusProfile["contrast"]) =>
  */
 async function prepareFocus(kind: SetFocus["kind"], name: string, memberIds: string[], restIds: string[], weight: number): Promise<SetFocus | null> {
   const ids = memberIds.slice(0, 400);
-  const [cards, memberVecs, restVecs] = await Promise.all([getCards(ids), getVectors(ids), getVectors(restIds.slice(0, 600))]);
+  const restSlice = restIds.slice(0, 600);
+  const [cards, memberVecs, restVecs, restCards] = await Promise.all([getCards(ids), getVectors(ids), getVectors(restSlice), getCards(restSlice)]);
   const members = ids.map((id) => memberVecs.get(id)).filter((v): v is number[] => !!v);
   if (members.length < 5) return null;
   const memberCards = ids.map((id) => cards.get(id)?.card).filter((c): c is TrackCard => !!c);
@@ -257,14 +264,23 @@ async function prepareFocus(kind: SetFocus["kind"], name: string, memberIds: str
   const background = backgroundVectors(300, presence);
   const lookalikes = lookalikeVectors(memberCards, 300, presence);
   const rest = [...restVecs.values()];
-  const profile = buildFocusProfile({ members, rest, background, lookalikes });
-  return { kind, name, weight, members, memberCards, rest, background, lookalikes, profile, firstRules: profile.rules, theme: null };
+  const memberTags = memberCards.map(freeTagsOf);
+  const restTags = [...restCards.values()].map((r) => freeTagsOf(r.card));
+  const profile = buildFocusProfile({ members, rest, background, lookalikes, freeTags: { members: memberTags, contrast: restTags } });
+  return { kind, name, weight, members, memberCards, memberTags, rest, background, lookalikes, profile, firstRules: profile.rules, firstTagRules: profile.tagRules, theme: null };
 }
 
 /** Refaz o modelo do conjunto usando as candidatas desta lista como "vizinhas sem rótulo". */
 function refitFocus(f: SetFocus, cands: Candidate[]): void {
   if (cands.length < 10) return;
-  f.profile = buildFocusProfile({ members: f.members, rest: f.rest, background: f.background, lookalikes: f.lookalikes, unlabeled: cands.map((c) => c.vector) });
+  f.profile = buildFocusProfile({
+    members: f.members,
+    rest: f.rest,
+    background: f.background,
+    lookalikes: f.lookalikes,
+    unlabeled: cands.map((c) => c.vector),
+    freeTags: { members: f.memberTags, contrast: cands.map((c) => freeTagsOf(c.card)) },
+  });
 }
 
 function focusText(f: SetFocus): string {
@@ -275,13 +291,18 @@ function focusText(f: SetFocus): string {
 
 /** Por que o modelo gostou: as características que mais somaram para esta faixa. */
 function modelReason(c: Candidate, mean: number[]): string {
-  const contrib = c.vector
-    .map((x, i) => ({ i, v: x * mean[i] }))
+  const features = c.vector
+    .map((x, i) => ({ v: x * mean[i], label: FEATURE_LABELS[i].toLowerCase(), i }))
     // (o som é centrado em 0: "som brilhante" só vale como motivo se a faixa é brilhante mesmo)
-    .filter((d) => d.v > 0 && FEATURE_SEGMENT[d.i] !== "bias" && FEATURE_SEGMENT[d.i] !== "timbre" && (FEATURE_SEGMENT[d.i] !== "sound" || c.vector[d.i] > 0))
+    .filter((d) => d.v > 0 && !isHiddenFeature(d.i) && (FEATURE_SEGMENT[d.i] !== "sound" || c.vector[d.i] > 0));
+  // As marcas livres contam pela marca inteira ("“letra sobre saudade”"), não pelas casas do vetor.
+  const tags = freeTagContributions(c.card, mean, SEGMENT_OFFSET.free)
+    .filter((t) => t.v > 0)
+    .map((t) => ({ v: t.v, label: `“${t.label}”` }));
+  const contrib = [...features, ...tags]
     .sort((a, b) => b.v - a.v)
     .slice(0, 2)
-    .map((d) => FEATURE_LABELS[d.i].toLowerCase());
+    .map((d) => d.label);
   const traits = contrib.length ? `tem ${contrib.join(" e ")}, que pesam muito no seu gosto` : "combina com o seu perfil";
   if (c.why) return c.why;
   if (c.seed) return `${c.seed}; ${traits}.`;
@@ -706,6 +727,8 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         theme: focus.theme?.theme ?? null,
         purpose: focus.theme?.purpose ?? null,
         rules: [
+          ...focus.firstTagRules.map((r) => ruleLine({ ...r, label: `“${r.label}”` }, "resto")),
+          ...focus.profile.tagRules.filter((r) => !focus!.firstTagRules.some((f) => f.key === r.key)).map((r) => ruleLine({ ...r, label: `“${r.label}”` }, focus!.profile.contrast)),
           ...focus.firstRules.map((r) => ruleLine(r, "resto")),
           ...focus.profile.rules.filter((r) => !focus!.firstRules.some((f) => f.i === r.i)).map((r) => ruleLine(r, focus!.profile.contrast)),
         ].slice(0, 5),

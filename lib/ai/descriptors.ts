@@ -17,6 +17,8 @@ import {
   type TrackCard,
 } from "@/lib/types";
 import { clamp } from "@/lib/util/text";
+import { cleanFreeTag, freeTagKey } from "@/lib/features/freeTags";
+import { db } from "@/lib/db/supabase";
 
 const DescriptorItem = z.object({
   ref: z.string(),
@@ -35,6 +37,9 @@ const DescriptorItem = z.object({
   scene: z.string().describe("cena/subgênero específico em 1-4 palavras, em inglês (ex.: 'bedroom pop', 'funk mandelão')"),
   use_contexts: z.array(z.enum(USE_CONTEXTS)).describe("0 a 3 usos em que a faixa costuma ser ouvida"),
   notable: z.string().nullable().describe("fato marcante e verificável em até ~12 palavras (ex.: 'rádio do GTA San Andreas', 'abertura de Naruto'), ou null"),
+  free_tags: z
+    .array(z.string())
+    .describe("3 a 6 marcas livres, em português, minúsculas, 1 a 4 palavras cada, sobre o que os outros campos NÃO cobrem (ex.: 'letra sobre saudade', 'música de churrasco', 'pra faxina', 'sofrência')"),
   energy: z.number().describe("0 a 1"),
   valence: z.number().describe("0 (triste) a 1 (alegre)"),
   danceability: z.number().describe("0 a 1"),
@@ -56,6 +61,7 @@ Para cada faixa recebida, descreva-a usando EXATAMENTE o vocabulário do schema:
 - scene: o subgênero/cena mais específico possível.
 - use_contexts: para que as pessoas costumam ouvir a faixa (não confunda com cultural_contexts): gaming = boa pra ouvir JOGANDO (ex.: phonk, trap, EDM, rock pesado); workout = treino/academia; focus = estudar/trabalhar; driving = estrada/dirigir; party = festa; relax = relaxar; sleep = dormir; romance = a dois. Deixe vazio se nada for típico.
 - notable: um fato marcante que ajude a achar faixas do mesmo "universo" (jogo, série, novela, evento, trend). Só fatos que você sabe; na dúvida, null.
+- free_tags: 3 a 6 MARCAS LIVRES, sem lista fixa, para o que os campos acima não dizem: tema da letra ("letra sobre saudade", "letra sobre estrada"), ocasião ("música de churrasco", "pra faxina", "hino de formatura"), sensação ou estética ("sofrência", "clima de fim de tarde", "voz e violão"), público ou momento ("trend de dancinha", "trilha de novela das 9"). Não repita o gênero, o humor, o idioma nem os usos já marcados. Se uma das "marcas já em uso" servir, use exatamente a mesma grafia; crie uma nova só quando nenhuma servir.
 - energy/valence/danceability/acousticness: estimativas de 0 a 1.
 - likely_ai_generated: alto apenas se houver indícios de artista fantasma/IA (nomes genéricos, catálogo massivo em playlists de "chill", sem presença real).
 - confidence: alta se você conhece a faixa; baixa se está inferindo pelas tags e pelo artista.
@@ -82,6 +88,7 @@ function toDescriptors(d: z.infer<typeof DescriptorItem>): AiDescriptors {
     scene: d.scene.slice(0, 60),
     use_contexts: [...new Set(d.use_contexts ?? [])].slice(0, 3),
     notable: d.notable?.trim().slice(0, 120) || null,
+    free_tags: cleanFreeTags(d.free_tags ?? []),
     energy: clamp(d.energy),
     valence: clamp(d.valence),
     danceability: clamp(d.danceability),
@@ -91,21 +98,88 @@ function toDescriptors(d: z.infer<typeof DescriptorItem>): AiDescriptors {
   };
 }
 
-const userPrompt = (cards: TrackCard[]) =>
-  `Descreva estas ${cards.length} faixas:\n\n${cards.map((c, i) => describeLine(`t${i + 1}`, c)).join("\n")}`;
+/** Até 6 marcas, sem repetir a mesma ideia ("saudade" e "letra sobre saudade" contam como uma). */
+export function cleanFreeTags(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of tags) {
+    const label = cleanFreeTag(t);
+    const key = freeTagKey(label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(label);
+  }
+  return out.slice(0, 6);
+}
+
+// As marcas que a IA já usou: entram no pedido para ela repetir a mesma grafia. Assim o
+// vocabulário livre converge sozinho ("pra faxina" não vira 5 jeitos diferentes de dizer).
+let pool: { at: number; tags: string[] } | null = null;
+// Com poucas marcas ainda (banco novo), a lista se renova a cada minuto; depois, a cada 15.
+const poolTtl = (n: number) => (n < 40 ? 60_000 : 15 * 60_000);
+
+/** Junta marcas recém-escritas à lista (para o próximo pedido já reaproveitar a grafia). */
+function rememberFreeTags(tags: string[]) {
+  if (!pool) return;
+  const keys = new Set(pool.tags.map(freeTagKey));
+  for (const t of tags) {
+    const key = freeTagKey(t);
+    if (key && !keys.has(key) && pool.tags.length < 160) {
+      keys.add(key);
+      pool.tags.push(t);
+    }
+  }
+}
+
+export async function knownFreeTags(limit = 120): Promise<string[]> {
+  if (pool && Date.now() - pool.at < poolTtl(pool.tags.length)) return pool.tags;
+  try {
+    const { data, error } = await db()
+      .from("track_features")
+      .select("ai_descriptors")
+      .not("ai_descriptors", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(1500);
+    if (error) throw error;
+    const count = new Map<string, { label: string; n: number }>();
+    for (const row of (data ?? []) as { ai_descriptors: { free_tags?: string[] } | null }[]) {
+      for (const t of row.ai_descriptors?.free_tags ?? []) {
+        const key = freeTagKey(t);
+        if (!key) continue;
+        const cur = count.get(key) ?? { label: cleanFreeTag(t), n: 0 };
+        cur.n++;
+        count.set(key, cur);
+      }
+    }
+    const tags = [...count.values()].sort((a, b) => b.n - a.n).slice(0, limit).map((c) => c.label);
+    pool = { at: Date.now(), tags };
+    return tags;
+  } catch {
+    return pool?.tags ?? [];
+  }
+}
+
+const userPrompt = (cards: TrackCard[], known: string[] = []) =>
+  [
+    known.length ? `Marcas já em uso (reutilize a mesma grafia quando servir): ${known.join(", ")}` : "",
+    `Descreva estas ${cards.length} faixas:\n\n${cards.map((c, i) => describeLine(`t${i + 1}`, c)).join("\n")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 /** Descreve na hora (usado para candidatas e para o primeiro "uau"). Até ~25 por chamada. */
 export async function describeTracks(cards: TrackCard[], userId: string | null): Promise<Map<string, AiDescriptors>> {
   const out = new Map<string, AiDescriptors>();
   const groups: TrackCard[][] = [];
   for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
+  const known = await knownFreeTags();
   await Promise.all(
     groups.map(async (group) => {
       const res = await structured({
         purpose: "descriptors",
         userId,
         system: DESCRIPTOR_SYSTEM,
-        user: userPrompt(group),
+        user: userPrompt(group, known),
         schema: DescriptorBatch,
         effort: "low",
         maxTokens: 12000,
@@ -113,7 +187,10 @@ export async function describeTracks(cards: TrackCard[], userId: string | null):
       for (const d of res.tracks) {
         const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
         const card = group[idx];
-        if (card) out.set(card.id, toDescriptors(d));
+        if (!card) continue;
+        const desc = toDescriptors(d);
+        out.set(card.id, desc);
+        rememberFreeTags(desc.free_tags ?? []);
       }
     }),
   );
@@ -125,6 +202,7 @@ export async function submitDescriptorBatch(cards: TrackCard[]): Promise<{ batch
   if (!(await aiAvailable())) throw new AiError("Teto mensal de gasto com IA atingido.");
   const groups: TrackCard[][] = [];
   for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
+  const known = await knownFreeTags();
   const batch = await anthropic().messages.batches.create({
     requests: groups.map((group, gi) => ({
       custom_id: `g${gi}`,
@@ -132,7 +210,7 @@ export async function submitDescriptorBatch(cards: TrackCard[]): Promise<{ batch
         model: model(),
         max_tokens: 12000,
         system: [{ type: "text", text: DESCRIPTOR_SYSTEM, cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: userPrompt(group) }],
+        messages: [{ role: "user", content: userPrompt(group, known) }],
         output_config: { effort: "low", format: zodOutputFormat(DescriptorBatch) },
       },
     })),
@@ -161,7 +239,10 @@ export async function collectDescriptorBatch(batchId: string, trackIds: string[]
     for (const d of parsed.tracks) {
       const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
       const id = trackIds[gi * 25 + idx];
-      if (id) out.set(id, toDescriptors(d));
+      if (!id) continue;
+      const desc = toDescriptors(d);
+      out.set(id, desc);
+      rememberFreeTags(desc.free_tags ?? []);
     }
   }
   return out;

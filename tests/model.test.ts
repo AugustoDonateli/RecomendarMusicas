@@ -113,3 +113,21 @@ describe("o que pesa no gosto (por impacto)", () => {
     expect(w.negative.map((d) => d.label)).toEqual(["pagode"]);
   });
 });
+
+describe("atualização online exata", () => {
+  it("dá o mesmo resultado que o ajuste completo com uma observação", () => {
+    const cat = makeCatalog(10).map((c) => buildTrackVector(c));
+    let a = createPrior(VECTOR_DIM);
+    let b = createPrior(VECTOR_DIM);
+    const signals = [1, -0.5, 0.8, -1, 0.3, 1, -0.2, 0.6];
+    signals.forEach((signal, k) => {
+      const x = cat[(k * 7) % cat.length];
+      a = update(a, { x, signal });
+      b = fit(b, [{ x, signal }], 40);
+    });
+    for (let i = 0; i < VECTOR_DIM; i++) {
+      expect(a.mean[i]).toBeCloseTo(b.mean[i], 5);
+      expect(a.precision[i] / b.precision[i]).toBeCloseTo(1, 4);
+    }
+  });
+});

@@ -171,9 +171,53 @@ export function fit(prior: Posterior, data: Observation[], iterations = 25): Pos
   return { mean: w, precision };
 }
 
-/** Atualização online com uma única observação (usada a cada sinal novo). */
+/**
+ * Atualização online com uma única observação (usada a cada sinal novo).
+ *
+ * Mesmo resultado de `fit(post, [obs])`, mas exato e barato: com uma observação só, o ótimo fica
+ * na reta w = média + α·Σx (Σ = variâncias), então basta achar o número α (Newton em 1 dimensão),
+ * e a nova precisão sai da fórmula de Sherman–Morrison para "diagonal + posto 1". Custo
+ * proporcional às casas não nulas do vetor, em vez de n³.
+ */
 export function update(post: Posterior, obs: Observation): Posterior {
-  return fit(post, [obs], 10);
+  if (obs.signal === 0) return clonePosterior(post);
+  const y = obs.signal > 0 ? 1 : -1;
+  const c = Math.abs(obs.signal);
+  const x = obs.x;
+  const nz = nonZero(x);
+  let s = 0; // xᵀΣx
+  let z0 = 0; // médiaᵀx
+  for (const i of nz) {
+    s += (x[i] * x[i]) / post.precision[i];
+    z0 += post.mean[i] * x[i];
+  }
+  if (s === 0) return clonePosterior(post);
+
+  // α resolve α = c·y·σ(−y(z0 + α·s)); a solução fica entre 0 e c·y.
+  const lo = Math.min(0, c * y);
+  const hi = Math.max(0, c * y);
+  let a = 0;
+  for (let it = 0; it < 60; it++) {
+    const sg = sigmoid(-y * (z0 + a * s));
+    const f = a - c * y * sg;
+    const step = f / (1 + c * s * sg * (1 - sg));
+    a = Math.min(hi, Math.max(lo, a - step));
+    if (Math.abs(step) < 1e-12) break;
+  }
+
+  const mean = post.mean.slice();
+  for (const i of nz) mean[i] += (a * x[i]) / post.precision[i];
+  const p = sigmoid(z0 + a * s);
+  const k = c * p * (1 - p);
+  const precision = post.precision.slice();
+  if (k > 1e-12) {
+    for (const i of nz) {
+      const vi = x[i] / post.precision[i];
+      const inv = 1 / post.precision[i] - (k * vi * vi) / (1 + k * s);
+      precision[i] = 1 / Math.max(inv, 1e-9);
+    }
+  }
+  return { mean, precision };
 }
 
 /**

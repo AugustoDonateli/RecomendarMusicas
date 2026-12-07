@@ -58,6 +58,10 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
    - o que a IA descreve: tipo de vocal, produção, humor, cena, idioma, contexto cultural
      (ex.: *viralizou no TikTok em 2020*, *trilha de jogo*) e **para que se ouve**
      (pra jogar, treinar, estudar, dirigir, festa, relaxar, dormir, a dois).
+   - **marcas livres**, sem lista fixa: o que nenhum campo acima previu (ex.: *letra sobre saudade*,
+     *música de churrasco*, *pra faxina*). Vêm da IA (que reaproveita a grafia das marcas já usadas) e
+     das tags do Last.fm que não cabem no vocabulário. Entram no vetor por *hashing*, então qualquer
+     marca nova vira número sem migração, e o modelo de cada pessoa aprende o peso dela sozinho.
 2. **Um modelo só seu.** Uma regressão logística bayesiana que aprende com cada sinal e sabe o quanto ainda
    não sabe. Ela usa *Thompson sampling* para testar coisas novas na medida certa.
 3. **Sinais sutis.** O site aprende sem você precisar avaliar nada:

@@ -65,6 +65,8 @@ export type Truth = {
   gameOst: boolean;
   soundtrack: boolean;
   listeners: number;
+  /** Temas que NÃO existem na lista fixa do site (só aparecem nas marcas livres). */
+  themes: Set<string>;
 };
 export type WorldTrack = { id: string; truth: Truth; card: TrackCard };
 
@@ -78,7 +80,23 @@ const pickW = <T>(rng: Rng, xs: [T, number][]): T => {
 const pick = <T>(rng: Rng, xs: readonly T[]): T => xs[Math.floor(rng() * xs.length)];
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 
+// Temas fora da lista fixa: chance por gênero (o resto dos gêneros usa "other").
+const THEMES: Record<string, Record<string, number>> = {
+  saudade: { mpb: 0.3, sertanejo: 0.3, indiefolk: 0.25, rock: 0.1, pop: 0.08, rap: 0.08, jazz: 0.08, other: 0.03 },
+  churrasco: { sertanejo: 0.35, funk: 0.25, rap: 0.1, rock: 0.06, pop: 0.06, reggaeton: 0.08, mpb: 0.06, other: 0.01 },
+  faxina: { pop: 0.18, funk: 0.12, mpb: 0.1, sertanejo: 0.12, reggaeton: 0.12, kpop: 0.1, edm: 0.06, other: 0.02 },
+};
+const THEME_TAG: Record<string, string[]> = {
+  saudade: ["letra sobre saudade", "letra sobre saudade", "letra sobre saudade", "saudade"],
+  churrasco: ["música de churrasco", "música de churrasco", "churrasco com os amigos"],
+  faxina: ["pra faxina", "pra faxina", "playlist de faxina"],
+};
+// Marcas livres "comuns" que a IA escreveria para qualquer faixa (ruído realista).
+const GENERIC_TAGS = ["voz e violão", "batidão", "refrão chiclete", "anos 2000", "pra cantar junto", "som de rádio", "letra romântica", "clima de fim de tarde", "hit de verão", "pista de dança", "som de garagem", "nostalgia", "letra de superação", "guitarra marcante", "baixo pesado", "piano no fundo"];
+
 function makeTrack(rng: Rng, i: number, g: Genre): WorldTrack {
+  // Acaso separado para os temas/marcas: não muda o resto do mundo (os outros padrões ficam iguais).
+  const r2 = mulberry32(i * 7919 + 13);
   const instrumental = rng() < g.instrumental;
   const lang: Language = instrumental ? "instrumental" : pickW(rng, g.langs.filter(([l]) => l !== "instrumental").length ? g.langs.filter(([l]) => l !== "instrumental") : [["en", 1]]);
   const vocal: VocalGender = instrumental ? "none" : pickW(rng, [["female", 0.4], ["male", 0.5], ["mixed", 0.1]]);
@@ -112,6 +130,11 @@ function makeTrack(rng: Rng, i: number, g: Genre): WorldTrack {
     gameOst: (uses.has("gaming") && rng() < 0.25) || false,
     soundtrack: rng() < 0.06,
     listeners,
+    themes: new Set(
+      Object.entries(THEMES)
+        .filter(([, by]) => !instrumental && r2() < (by[g.id] ?? by.other))
+        .map(([t]) => t),
+    ),
   };
 
   // ── O que o site enxerga (com defeitos) ──
@@ -121,6 +144,7 @@ function makeTrack(rng: Rng, i: number, g: Genre): WorldTrack {
   if (truth.gameOst && rng() < 0.5) tags.push({ name: "video game music", count: 60 });
   for (const u of uses) if (USE_TAGS[u] && rng() < 0.25) tags.push({ name: USE_TAGS[u]!, count: 30 });
   if (truth.soundtrack && rng() < 0.4) tags.push({ name: "soundtrack", count: 40 });
+  if (truth.themes.has("churrasco") && r2() < 0.15) tags.push({ name: "churrasco", count: 30 });
 
   const hasAudio = rng() < 0.8;
   const n = () => (rng() - 0.5) * 0.16;
@@ -175,6 +199,14 @@ function makeTrack(rng: Rng, i: number, g: Genre): WorldTrack {
       likely_ai_generated: 0,
       confidence: know ? 0.7 + rng() * 0.25 : 0.35 + rng() * 0.25,
     };
+    // Marcas livres: os temas verdadeiros (às vezes esquecidos, às vezes com outra grafia),
+    // umas marcas comuns e, raramente, um tema errado.
+    const free = new Set<string>();
+    for (const t of truth.themes) if (r2() < (know ? 0.8 : 0.55)) free.add(pick(r2, THEME_TAG[t]));
+    for (const t of Object.keys(THEME_TAG)) if (!truth.themes.has(t) && r2() < 0.03) free.add(THEME_TAG[t][0]);
+    const nGeneric = 2 + Math.floor(r2() * 3);
+    for (let k = 0; k < nGeneric; k++) free.add(pick(r2, GENERIC_TAGS));
+    card.ai.free_tags = [...free].slice(0, 6);
   }
   return { id: card.id, truth, card };
 }
@@ -204,6 +236,10 @@ export const PATTERNS: Pattern[] = [
   { id: "dirigir", label: "Pra dirigir", rule: (t) => t.uses.has("driving") },
   { id: "festa", label: "Pra festa", rule: (t) => t.uses.has("party") },
   { id: "dormir", label: "Pra dormir", rule: (t) => t.uses.has("sleep") },
+  // Fora da lista fixa: só dá pra achar pelas marcas livres.
+  { id: "saudade", label: "Letras sobre saudade (fora da lista)", rule: (t) => t.themes.has("saudade") },
+  { id: "churrasco", label: "Música de churrasco (fora da lista)", rule: (t) => t.themes.has("churrasco") },
+  { id: "faxina", label: "Pra faxina (fora da lista)", rule: (t) => t.themes.has("faxina") },
 ];
 
 export type PatternCase = { pattern: Pattern; visible: WorldTrack[]; hidden: WorldTrack[]; hard: WorldTrack[]; random: WorldTrack[] };

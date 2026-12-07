@@ -5,19 +5,26 @@
 // "anos 80", "em espanhol"), e não o seu gosto geral nem uma média borrada de gêneros.
 
 import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENTS, SEGMENT_OFFSET } from "@/lib/features/trackVector";
+import { boostFreeTag, freeTagShares, type FreeTag } from "@/lib/features/freeTags";
 import { createPrior, fit, topWeights, type Observation, type Posterior } from "@/lib/model/bayesLogistic";
 
 export type Trait = { label: string; weight: number; share: number; restShare: number };
 export type Rule = { i: number; label: string; share: number; contrastShare: number; lift: number };
+/** Regra feita de uma marca livre (ex.: "letra sobre saudade" em 60% das faixas). */
+export type TagRule = { key: string; label: string; share: number; contrastShare: number; lift: number };
 export type FocusProfile = {
   posterior: Posterior;
   traits: Trait[];
   avoid: Trait[];
   rules: Rule[];
+  tagRules: TagRule[];
   /** Com o que as regras foram comparadas: as candidatas desta lista ou o resto + música em geral. */
   contrast: "candidatas" | "resto";
   size: number;
 };
+
+/** Força do empurrão das regras de marca (a marca divide a norma com as outras marcas da faixa). */
+const TAG_BOOST = 2;
 
 /** Segmentos que viram "traços" legíveis (o resto, como andamento e áudio, entra só no modelo). */
 const READABLE = new Set(["tags", "era", "popularity", "vocal", "vocal_style", "production", "mood", "language", "use", "culture", "viral_year"]);
@@ -61,6 +68,8 @@ export function buildFocusProfile(input: {
   priorPrecision?: number;
   /** Reforço das "regras" claras (0 = desligado). */
   ruleBoost?: number;
+  /** Marcas livres das faixas do conjunto e das vizinhas de comparação (para as regras de marca). */
+  freeTags?: { members: FreeTag[][]; contrast: FreeTag[][] };
 }): FocusProfile {
   const { members, rest, background, lookalikes = [], unlabeled = [] } = input;
   const sh = input.shares ?? { rest: 0.25, background: 0.2, lookalikes: 0.2, unlabeled: 0.35 };
@@ -102,6 +111,23 @@ export function buildFocusProfile(input: {
     for (const r of rules) posterior.mean[r.i] += Math.min(2, boost * Math.log(r.lift));
   }
 
+  // O mesmo com as marcas livres: um tema que ninguém previu ("letra sobre saudade", "pra faxina")
+  // vira regra se aparece muito mais no conjunto do que nas vizinhas.
+  const tagRules: TagRule[] = [];
+  const ft = input.freeTags;
+  if (boost > 0 && ft && ft.members.length >= 8 && ft.contrast.length) {
+    const inSet = freeTagShares(ft.members);
+    const outside = freeTagShares(ft.contrast);
+    for (const [key, { label, share: sm }] of inSet) {
+      if (sm < 0.3) continue;
+      const sc = outside.get(key)?.share ?? 0;
+      const lift = (sm + 0.02) / (sc + 0.02);
+      if (lift >= 2.5) tagRules.push({ key, label, share: sm, contrastShare: sc, lift });
+    }
+    tagRules.sort((a, b) => b.lift * b.share - a.lift * a.share).splice(3);
+    for (const r of tagRules) boostFreeTag(posterior.mean, SEGMENT_OFFSET.free, r.key, TAG_BOOST * Math.min(2, boost * Math.log(r.lift)));
+  }
+
   const describe = (d: { i: number; label: string; weight: number }): Trait => ({ label: d.label, weight: d.weight, share: share(members, d.i), restShare: share(rest.length ? rest : background, d.i) });
   const tw = topWeights(posterior, FEATURE_LABELS, 40, (i) => !READABLE.has(FEATURE_SEGMENT[i]));
   return {
@@ -110,6 +136,7 @@ export function buildFocusProfile(input: {
     traits: tw.positive.map(describe).filter((t) => t.share >= 0.25).slice(0, 8),
     avoid: tw.negative.map(describe).filter((t) => t.restShare >= 0.15 && t.share <= 0.1).slice(0, 6),
     rules,
+    tagRules,
     contrast: unlabeled.length ? "candidatas" : "resto",
     size: members.length,
   };
@@ -119,7 +146,10 @@ export function buildFocusProfile(input: {
 export function profileText(p: FocusProfile): string {
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   const where = p.contrast === "candidatas" ? "nas candidatas parecidas" : "no resto da biblioteca e na música em geral";
-  const rules = p.rules.map((r) => `${r.label} (${pct(r.share)} das faixas, contra ${pct(r.contrastShare)} ${where})`);
+  const rules = [...p.tagRules.map((r) => `“${r.label}”`), ...p.rules.map((r) => r.label)].map((label, k) => {
+    const r = k < p.tagRules.length ? p.tagRules[k] : p.rules[k - p.tagRules.length];
+    return `${label} (${pct(r.share)} das faixas, contra ${pct(r.contrastShare)} ${where})`;
+  });
   const traits = p.traits.map((t) => `${t.label} (${pct(t.share)} das faixas, contra ${pct(t.restShare)} no resto)`);
   const avoid = p.avoid.map((t) => t.label);
   return [rules.length ? `Regra clara: ${rules.join("; ")}.` : "", traits.length ? `O que define: ${traits.join("; ")}.` : "", avoid.length ? `Quase nunca tem: ${avoid.join(", ")}.` : ""].filter(Boolean).join(" ");

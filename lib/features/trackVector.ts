@@ -1,5 +1,5 @@
-// O "cartão" numérico de cada música: ~150 dimensões que descrevem estilo,
-// som, época, popularidade, vocal, produção, humor, idioma e contexto cultural.
+// O "cartão" numérico de cada música: ~330 dimensões que descrevem estilo,
+// som, época, popularidade, vocal, produção, humor, idioma, contexto cultural e marcas livres.
 
 import {
   CULTURAL_CONTEXTS,
@@ -14,9 +14,10 @@ import {
 import { clamp } from "@/lib/util/text";
 import { VOCAB, VOCAB_SIZE, tagsToVocab } from "@/lib/features/vocabulary";
 import { SOUND_DIM, SOUND_LABELS, TIMBRE_DIM } from "@/lib/features/soundLabels";
+import { encodeFreeTags, FREE_DIM, freeTagsOf } from "@/lib/features/freeTags";
 
 /** Mude este número sempre que o layout do vetor mudar (força recálculo). */
-export const VECTOR_VERSION = 3;
+export const VECTOR_VERSION = 4;
 
 const AUDIO_KEYS = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "speechiness"] as const;
 const TEMPO_CENTERS = [80, 110, 140];
@@ -105,12 +106,17 @@ export const SEGMENTS: Segment[] = [
   { name: "viral_year", size: VIRAL_YEARS.length, labels: VIRAL_YEARS.map((y) => `viralizou em ${y}`) },
   { name: "sound", size: SOUND_LABELS.length, labels: [...SOUND_LABELS] },
   { name: "timbre", size: TIMBRE_DIM, labels: Array.from({ length: TIMBRE_DIM }, (_, i) => `timbre ${i + 1}`) },
-  { name: "bias", size: 1, labels: ["(base)"] },
+  // Marcas livres (lib/features/freeTags.ts): casas de hashing, sem nome próprio.
+  { name: "free", size: FREE_DIM, labels: Array.from({ length: FREE_DIM }, () => "marca livre") },
+  { name: "bias", size: 1, labels: ["(base)"] }, // sempre a última (o cosseno a ignora)
 ];
 
 export const VECTOR_DIM = SEGMENTS.reduce((s, seg) => s + seg.size, 0);
 export const FEATURE_LABELS: string[] = SEGMENTS.flatMap((s) => s.labels);
 export const FEATURE_SEGMENT: string[] = SEGMENTS.flatMap((s) => new Array(s.size).fill(s.name));
+/** Partes do vetor que não têm nome legível (não viram "motivo" nem "traço" na tela). */
+const HIDDEN_SEGMENTS = new Set(["bias", "timbre", "free"]);
+export const isHiddenFeature = (i: number) => HIDDEN_SEGMENTS.has(FEATURE_SEGMENT[i]);
 export const SEGMENT_OFFSET: Record<string, number> = (() => {
   const out: Record<string, number> = {};
   let off = 0;
@@ -258,6 +264,9 @@ export function buildTrackVector(card: TrackCard): number[] {
   const s = card.sound?.length === SOUND_DIM ? card.sound : null;
   v.push(...SOUND_LABELS.map((_, i) => (s ? (s[i] - 0.5) * 1.6 : 0)));
   v.push(...Array.from({ length: TIMBRE_DIM }, (_, i) => (s ? (s[SOUND_LABELS.length + i] - 0.5) * 1.0 : 0)));
+
+  // Marcas livres (da IA e do Last.fm): pegam padrões que nenhuma parte acima previu.
+  v.push(...encodeFreeTags(freeTagsOf(card)));
 
   v.push(1); // bias
 

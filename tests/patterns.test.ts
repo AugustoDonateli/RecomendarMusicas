@@ -14,10 +14,15 @@ describe("padrões de playlist (mundo sintético)", () => {
       rows.push({ label: "MÉDIA", cols: [avg(base), avg(now), ...extra.map(avg), base[0].chance] });
       console.log("\n" + formatScores(rows, ["antes", "agora", ...variants.map((v) => v.join(":")), "acaso"]));
     }
-    // Trava o nível atual: média ≥ 48%, nenhum tipo de padrão abaixo de 2× o acaso,
+    // Trava o nível atual: média ≥ 48%, nenhum tipo de padrão abaixo de 2× o acaso (inclusive os
+    // que não estão na lista fixa, como "letras sobre saudade"),
     // e bem acima do método antigo (média da playlist).
     expect(avg(now)).toBeGreaterThan(0.48);
     expect(avg(now)).toBeGreaterThan(avg(base) + 0.15);
     for (const r of now) expect(r.precision, r.label).toBeGreaterThan(2 * r.chance);
+    // Padrões fora da lista fixa (só as marcas livres os enxergam): antes ficavam no acaso.
+    const outside = now.filter((r) => r.label.includes("fora da lista"));
+    expect(outside.length).toBe(3);
+    expect(avg(outside)).toBeGreaterThan(0.35);
   }, 300000);
 });

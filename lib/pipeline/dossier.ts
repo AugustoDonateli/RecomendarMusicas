@@ -4,7 +4,8 @@ import { writeDossier, type Dossier } from "@/lib/ai/dossier";
 import { aiAvailable } from "@/lib/ai/budget";
 import { db, must } from "@/lib/db/supabase";
 import { getCards, getVectors } from "@/lib/db/catalog";
-import { FEATURE_LABELS, FEATURE_SEGMENT } from "@/lib/features/trackVector";
+import { FEATURE_LABELS, SEGMENT_OFFSET, isHiddenFeature } from "@/lib/features/trackVector";
+import { freeTagWeights } from "@/lib/features/freeTags";
 import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { computeDna, dnaToText } from "@/lib/pipeline/dna";
 import { ensureModel, getEvents, getLibrary, saveClusterNames } from "@/lib/pipeline/learning";
@@ -65,18 +66,24 @@ export async function refreshDossier(userId: string): Promise<StoredDossier | nu
 
   const vecs = await getVectors(library.map((l) => l.trackId));
   const weighted = library.filter((l) => vecs.has(l.trackId)).map((l) => ({ x: vecs.get(l.trackId)!, w: l.affinity }));
-  const w = weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 12, (i) => FEATURE_SEGMENT[i] === "bias" || FEATURE_SEGMENT[i] === "timbre");
+  const w = weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 12, isHiddenFeature);
+  const tw = freeTagWeights(items, model.posterior.mean, SEGMENT_OFFSET.free, 10);
+  const fmt = (ds: { label: string; weight: number }[]) => ds.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ");
   const weightsText = [
-    `Puxa pra cima: ${w.positive.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,
-    `Puxa pra baixo: ${w.negative.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,
-  ].join("\n");
+    `Puxa pra cima: ${fmt(w.positive)}`,
+    `Puxa pra baixo: ${fmt(w.negative)}`,
+    tw.positive.length ? `Marcas livres que puxam pra cima: ${fmt(tw.positive)}` : "",
+    tw.negative.length ? `Marcas livres que puxam pra baixo: ${fmt(tw.negative)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const events = (await getEvents(userId, 120)).filter((e) => e.track_id && e.value !== 0).slice(-250);
   const evCards = await getCards([...new Set(events.map((e) => e.track_id!))]);
   const describe = (id: string) => {
     const c = evCards.get(id)?.card;
     if (!c) return id;
-    const ai = c.ai ? ` [${[c.ai.vocal_gender, c.ai.production, ...(c.ai.moods ?? []), c.ai.scene].filter(Boolean).join(", ")}]` : "";
+    const ai = c.ai ? ` [${[c.ai.vocal_gender, c.ai.production, ...(c.ai.moods ?? []), c.ai.scene, ...(c.ai.free_tags ?? [])].filter(Boolean).join(", ")}]` : "";
     return `${c.artists[0]} – ${c.name}${c.releaseYear ? ` (${c.releaseYear})` : ""}${ai}`;
   };
   const pos = events.filter((e) => e.value > 0).slice(-60);

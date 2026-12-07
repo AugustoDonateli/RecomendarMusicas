@@ -2,6 +2,7 @@
 // 10 escondidas no meio de 60 distratoras (30 do MESMO gênero, mas fora do padrão).
 
 import { buildTrackVector, trackScalars } from "@/lib/features/trackVector";
+import { freeTagsOf } from "@/lib/features/freeTags";
 import { backgroundVectors, lookalikeVectors, presenceOf } from "@/lib/model/background";
 import { createPrior, fit, type Posterior } from "@/lib/model/bayesLogistic";
 import { buildFocusProfile } from "@/lib/model/profile";
@@ -50,8 +51,10 @@ export const focusMethod =
     const presence = presenceOf(c.visible.map((t) => t.card));
     const background = backgroundVectors(300, presence);
     const lookalikes = lookalikeVectors(c.visible.map((t) => t.card), 300, presence);
-    const unlabeled = [...c.hidden, ...c.hard, ...c.random].map(vec);
-    const profile = buildFocusProfile({ members, rest, background, lookalikes, unlabeled });
+    const pool = [...c.hidden, ...c.hard, ...c.random];
+    const unlabeled = pool.map(vec);
+    const freeTags = { members: c.visible.map((t) => freeTagsOf(t.card)), contrast: pool.map((t) => freeTagsOf(t.card)) };
+    const profile = buildFocusProfile({ members, rest, background, lookalikes, unlabeled, freeTags });
     return { focus: { posterior: profile.posterior, weight }, targetVector: centroid(members), targetWeight };
   };
 

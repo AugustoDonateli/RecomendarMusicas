@@ -42,6 +42,11 @@ export type AiDescriptors = {
   use_contexts?: UseContext[];
   /** Fato marcante e verificável, em texto livre (ex.: "rádio do GTA San Andreas"). */
   notable?: string | null;
+  /**
+   * Marcas livres, sem lista fixa (ex.: "letra sobre saudade", "música de churrasco", "pra faxina"):
+   * pegam padrões que nenhum campo acima previu. Opcional: descrições antigas não têm.
+   */
+  free_tags?: string[];
   energy: number;
   valence: number;
   danceability: number;

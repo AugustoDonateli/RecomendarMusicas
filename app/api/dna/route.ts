@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 import { requireUser, route } from "@/lib/api";
 import { getCards, getVectors } from "@/lib/db/catalog";
-import { FEATURE_LABELS, FEATURE_SEGMENT } from "@/lib/features/trackVector";
+import { FEATURE_LABELS, SEGMENT_OFFSET, isHiddenFeature } from "@/lib/features/trackVector";
+import { freeTagWeights } from "@/lib/features/freeTags";
 import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { effectiveScalars, SCALAR_INFO } from "@/lib/model/settings";
 import { computeDna } from "@/lib/pipeline/dna";
@@ -17,7 +18,13 @@ export const GET = route(async (req: NextRequest) => {
   const items = library.filter((l) => cards.has(l.trackId)).map((l) => ({ card: cards.get(l.trackId)!.card, weight: l.affinity }));
   const [model, dossier, settings, tests, vecs] = await Promise.all([loadModel(uid), getLatestDossier(uid), getSettings(uid), hypothesisResults(uid), getVectors(library.map((l) => l.trackId))]);
   const weighted = library.filter((l) => vecs.has(l.trackId)).map((l) => ({ x: vecs.get(l.trackId)!, w: l.affinity }));
-  const weights = model ? weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 10, (i) => FEATURE_SEGMENT[i] === "bias" || FEATURE_SEGMENT[i] === "timbre") : null;
+  const base = model ? weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 10, isHiddenFeature) : null;
+  // As marcas livres entram na mesma lista, pela marca inteira ("“letra sobre saudade”").
+  const tags = model ? freeTagWeights(items, model.posterior.mean, SEGMENT_OFFSET.free, 4) : null;
+  const weights = base && tags && {
+    positive: [...base.positive, ...tags.positive].sort((a, b) => b.weight * b.share - a.weight * a.share).slice(0, 10),
+    negative: [...base.negative, ...tags.negative].sort((a, b) => a.weight - b.weight).slice(0, 10),
+  };
   const effective = effectiveScalars(settings);
   return {
     dna: computeDna(items),
