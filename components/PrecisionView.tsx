@@ -136,7 +136,7 @@ export function PrecisionView() {
                     </tbody>
                   </table>
                 </div>
-                <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#1f1f1f] to-transparent md:hidden" aria-hidden />
+                <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#242424] to-transparent md:hidden" aria-hidden />
               </div>
               <p className="mt-3 text-xs text-white/45">* entre as que você tocou aqui no site.</p>
             </div>

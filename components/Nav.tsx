@@ -28,7 +28,7 @@ export function Nav() {
   if (path === "/") return null;
 
   return (
-    <header data-chrome className="sticky top-0 z-30 w-full border-b border-white/[0.06] bg-[#181818b8] backdrop-blur-xl">
+    <header data-chrome className="sticky top-0 z-30 w-full border-b border-white/[0.06] bg-[#1c1c1cb8] backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 md:h-20 md:px-6">
         <Link href={me ? "/descobrir" : "/"} aria-label="garimpo, início" className="-my-2 py-2 text-[#f8f8f8]">
           <Wordmark height={28} />

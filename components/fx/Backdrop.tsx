@@ -177,7 +177,7 @@ export function BackdropProvider({ children }: { children: ReactNode }) {
       gl.uniform3f(uMix, cur.mix[0] * cur.fade, cur.mix[1], cur.mix[2]);
       gl.uniform1f(uSeed, cur.seed);
       gl.uniform1f(uEnergy, cur.energy);
-      gl.uniform3f(uTint, 0.094, 0.094, 0.094);
+      gl.uniform3f(uTint, 0.11, 0.11, 0.11); // #1c1c1c, o cinza-carvão da referência
       gl.uniform1f(uWash, cur.wash);
       gl.uniform1f(uWarp, cur.warp);
       gl.uniform1f(uTrans, sliding ? 1 : 0);

@@ -32,7 +32,7 @@ function Center({ children, wide = false }: { children: ReactNode; wide?: boolea
 }
 const H = "display text-lilac text-[clamp(2rem,4.4vw,3.9rem)]";
 const K = "kicker text-lilac text-[clamp(1.05rem,1.7vw,1.45rem)]";
-const SUB = "kicker mx-auto mt-5 max-w-[34rem] text-[clamp(.98rem,1.4vw,1.15rem)] leading-snug text-white/90";
+const SUB = "lede mx-auto mt-5 max-w-[34rem] text-[clamp(1rem,1.4vw,1.18rem)]";
 const BIG = "display-num text-lilac text-[clamp(6rem,17vw,13.5rem)]";
 
 export function MonthStory() {
@@ -89,7 +89,7 @@ function MonthSlides({ d, months, onExit }: { d: MonthData; months: string[]; on
   const slides: (Slide | false | null | undefined)[] = [
     {
       id: "oi",
-      backdrop: { mix: [0, 0.4, 0.8], energy: 0.85, seed: 41 },
+      backdrop: { mix: [0, 0, 1], energy: 0.85, seed: 41 },
       duration: 5000,
       content: () => (
         <Center>
@@ -175,7 +175,7 @@ function MonthSlides({ d, months, onExit }: { d: MonthData; months: string[]; on
     },
     d.best && {
       id: "achado",
-      backdrop: { mix: [0.2, 0.3, 0.6], seed: 45, energy: 0.85 },
+      backdrop: { mix: [0, 0, 1], seed: 45, energy: 0.85 },
       duration: 9000,
       content: () => (
         <Center wide>
@@ -284,7 +284,7 @@ function MonthSlides({ d, months, onExit }: { d: MonthData; months: string[]; on
     },
     s.packs > 0 && {
       id: "pacotes",
-      backdrop: { mix: [0.5, 0.1, 0.15], seed: 48, energy: 0.7 },
+      backdrop: { mix: [0.8, 0, 0], seed: 48, energy: 0.7 },
       duration: 7000,
       content: ({ active, stage }) => (
         <Center>

@@ -7,10 +7,10 @@
  */
 :root {
   color-scheme: dark;
-  --background: #181818;
-  --background-deep: #111111;
-  --surface-1: #1f1f1f; /* painéis */
-  --surface-2: #2a2a2a;
+  --background: #1c1c1c; /* o cinza-carvão da referência (#1d1d1d), não preto */
+  --background-deep: #141414;
+  --surface-1: #242424; /* painéis */
+  --surface-2: #2f2f2f;
   --border: #ffffff1f;
   --foreground: #fcfcfc;
   --text-secondary: #a9a8b3;
@@ -103,7 +103,8 @@ body {
   font-family: var(--font-display), var(--font-body), sans-serif;
   font-stretch: 125%;
   font-weight: 800;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
+  word-spacing: 0.1em; /* o espaço da Mona larga é estreito: sem isso as palavras grudam */
   line-height: 1.04;
   text-wrap: balance;
 }
@@ -124,18 +125,30 @@ p {
   line-height: 0.92;
   font-variant-numeric: tabular-nums;
 }
-.condensed {
+/* Mesma família dos títulos, na largura normal: nomes de música em cartas e cartões estreitos.
+   (Antes era uma condensada, que a referência nunca usa.) */
+.display-std {
   font-family: var(--font-display), sans-serif;
-  font-stretch: 62%;
-  font-weight: 900;
+  font-stretch: 100%;
+  font-weight: 800;
   letter-spacing: -0.02em;
-  line-height: 0.9;
+  word-spacing: 0.06em;
+  line-height: 0.98;
+}
+/* Texto corrido das stories: fonte de texto, peso médio, levemente tingido (como na referência). */
+.lede {
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.38;
+  color: #b6b2f5;
 }
 .kicker {
   font-family: var(--font-display), sans-serif;
   font-stretch: 125%;
   font-weight: 700;
   letter-spacing: -0.01em;
+  word-spacing: 0.1em;
 }
 .text-lilac {
   color: var(--lilac);

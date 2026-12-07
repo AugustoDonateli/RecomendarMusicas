@@ -43,7 +43,7 @@ export function Swipe() {
   const { state: pv, play, stop, toggle, unlock, heardMs } = usePreview();
   const top = phase === "swiping" ? deck[idx] : undefined;
 
-  useBackdrop(phase === "loading" ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : { mix: [0.55, 0, 0.1], seed: 21, energy: 0.45 });
+  useBackdrop(phase === "loading" ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : { mix: [0.55, 0, 0], seed: 21, energy: 0.45 });
 
   // A carta de cima toca sozinha; a próxima já vai buscando a prévia.
   useEffect(() => {
@@ -279,7 +279,7 @@ export function Swipe() {
                   <span className="rounded-full bg-lilac px-2.5 py-0.5 text-xs font-bold text-black">{top.predictedPct}% de chance</span>
                   {top.releaseYear && <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold">{top.releaseYear}</span>}
                 </div>
-                <h2 className="condensed text-[2.2rem] leading-[0.95] text-balance">{top.name}</h2>
+                <h2 className="display-std text-[1.8rem] text-balance">{top.name}</h2>
                 <p className="mt-1 truncate font-semibold text-white/80">{top.artists.join(", ")}</p>
                 {top.reason && <p className="mt-3 line-clamp-2 text-sm text-white/65">{top.reason}</p>}
               </div>

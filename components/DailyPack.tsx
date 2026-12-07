@@ -59,7 +59,7 @@ export function DailyPack() {
   const special = phase === "reveal" && flipped && shown === cards.length - 1;
 
   useBackdrop(
-    phase === "making" ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : special ? { mix: [0.2, 0.3, 0.6], seed: 33, energy: 0.8, speed: 1.2 } : { mix: [0.5, 0.1, 0.15], seed: 31, energy: 0.45 },
+    phase === "making" ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : special ? { mix: [0, 0, 1], seed: 33, energy: 0.8, speed: 1.2 } : { mix: [0.55, 0, 0], seed: 31, energy: 0.45 },
   );
 
   useEffect(() => {
@@ -330,16 +330,16 @@ function CardFace({ card, small = false, playing = false }: { card: Card; small?
           )}
           <span className="absolute left-1/2 top-1/2 h-[14%] w-[14%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#121212] ring-1 ring-white/20" />
         </div>
-        <div className="condensed mt-auto line-clamp-2 text-[12cqw] leading-[0.95] text-white">{card.name}</div>
+        <div className="display-std mt-auto line-clamp-2 text-[9.5cqw] text-white">{card.name}</div>
         <div className="mt-1 truncate text-[max(9px,4.4cqw)] font-semibold text-white/65">{card.artists.join(", ")}</div>
         <div className="mt-[5%] grid grid-cols-2 gap-2 border-t border-white/15 pt-[5%]">
           <div>
             <div className="text-[max(7px,3cqw)] font-bold uppercase tracking-[0.06em] text-white/50">Chance</div>
-            <div className="condensed text-[9cqw] text-white">{card.predictedPct}%</div>
+            <div className="display-std text-[7.5cqw] text-white">{card.predictedPct}%</div>
           </div>
           <div>
             <div className="text-[max(7px,3cqw)] font-bold uppercase tracking-[0.06em] text-white/50">Ano</div>
-            <div className="condensed text-[9cqw] text-white">{card.releaseYear ?? "—"}</div>
+            <div className="display-std text-[7.5cqw] text-white">{card.releaseYear ?? "—"}</div>
           </div>
         </div>
       </div>

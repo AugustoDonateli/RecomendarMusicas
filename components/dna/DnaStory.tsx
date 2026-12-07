@@ -19,7 +19,7 @@ function Center({ children, wide = false }: { children: ReactNode; wide?: boolea
 
 const H = "display text-lilac text-[clamp(2rem,4.4vw,3.9rem)]";
 const K = "kicker text-lilac text-[clamp(1.05rem,1.7vw,1.45rem)]";
-const SUB = "kicker mx-auto mt-5 max-w-[34rem] text-[clamp(.98rem,1.4vw,1.15rem)] leading-snug text-white/90";
+const SUB = "lede mx-auto mt-5 max-w-[34rem] text-[clamp(1rem,1.4vw,1.18rem)]";
 const BIG = "display-num text-lilac text-[clamp(6rem,17vw,13.5rem)]";
 const pct = (v: number) => `${Math.round(v)}%`;
 

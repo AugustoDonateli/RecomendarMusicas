@@ -59,22 +59,24 @@ float snoise(vec2 v) {
 
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 
-// Paleta das manchas: borda (campo baixo) vermelha → laranja → verde → ciano → azul → violeta no miolo.
+// Paleta das manchas, como câmera térmica (igual à referência): da borda pro miolo,
+// um verde apagado que some no fundo, fio vermelho, violeta, azul, ciano e quase branco no miolo.
+// Sem laranja nem amarelo (eram eles que deixavam a mancha com cara de arco-íris).
 vec3 thermal(float x) {
-  vec3 red = vec3(0.96, 0.24, 0.36);
-  vec3 orange = vec3(1.00, 0.52, 0.22);
-  vec3 green = vec3(0.42, 0.86, 0.30);
-  vec3 cyan = vec3(0.22, 0.86, 0.92);
-  vec3 blue = vec3(0.20, 0.42, 1.00);
-  vec3 violet = vec3(0.42, 0.26, 0.92);
-  vec3 indigo = vec3(0.16, 0.12, 0.42);
+  vec3 dim = vec3(0.07, 0.26, 0.09);
+  vec3 green = vec3(0.20, 0.60, 0.20);
+  vec3 red = vec3(0.95, 0.25, 0.27);
+  vec3 violet = vec3(0.56, 0.30, 0.97);
+  vec3 blue = vec3(0.26, 0.40, 1.00);
+  vec3 cyan = vec3(0.36, 0.84, 0.98);
+  vec3 pale = vec3(0.80, 0.97, 1.00);
   x = clamp(x, 0.0, 1.0);
-  if (x < 0.16) return mix(red, orange, x / 0.16);
-  if (x < 0.32) return mix(orange, green, (x - 0.16) / 0.16);
-  if (x < 0.50) return mix(green, cyan, (x - 0.32) / 0.18);
-  if (x < 0.68) return mix(cyan, blue, (x - 0.50) / 0.18);
-  if (x < 0.86) return mix(blue, violet, (x - 0.68) / 0.18);
-  return mix(violet, indigo, (x - 0.86) / 0.14);
+  if (x < 0.16) return mix(dim, green, x / 0.16);
+  if (x < 0.28) return mix(green, red, (x - 0.16) / 0.12);
+  if (x < 0.42) return mix(red, violet, (x - 0.28) / 0.14);
+  if (x < 0.58) return mix(violet, blue, (x - 0.42) / 0.16);
+  if (x < 0.80) return mix(blue, cyan, (x - 0.58) / 0.22);
+  return mix(cyan, pale, (x - 0.80) / 0.20);
 }
 
 // Paleta das ondas: anéis alternando violeta, azul, verde-limão e ciano.
@@ -125,17 +127,19 @@ vec3 scene(vec2 p, vec3 M, float S, float E, float W, float WP) {
       float ang = (hash(s + 2.0) - 0.5) * 0.9 + 0.12 * sin(t * 0.09 + s);
       vec2 d = rot(ang) * (q - c);
       float narrow = mix(0.62, 1.0, clamp((aspect - 0.46) / 1.1, 0.0, 1.0)); // celular: manchas mais curtas
-      float rx = (0.30 + 0.16 * hash(s + 3.0)) * (i == 2 ? 0.55 : 1.0) * narrow;
-      float ry = (0.085 + 0.05 * hash(s + 4.0)) * (i == 2 ? 2.2 : 1.0);
+      // Intensidade menor = manchas menores (mais pra fora da tela), nunca transparentes.
+      float sz = mix(0.55, 1.0, clamp(M.x, 0.0, 1.0));
+      float rx = (0.30 + 0.16 * hash(s + 3.0)) * (i == 2 ? 0.55 : 1.0) * narrow * sz;
+      float ry = (0.085 + 0.05 * hash(s + 4.0)) * (i == 2 ? 2.2 : 1.0) * sz;
       float e = length(d / vec2(rx, ry));
       float w = i == 2 ? step(0.55, hash(s + 6.0)) : 1.0; // a lateral só aparece às vezes
       float g = exp(-e * e * 1.6) * w;
-      if (g > f) { f = g; hole = step(0.6, hash(s + 8.0)); }
+      if (g > f) { f = g; hole = step(0.8, hash(s + 8.0)); }
     }
-    float a = smoothstep(0.05, 0.24, f) * M.x;
+    float a = smoothstep(0.05, 0.24, f) * smoothstep(0.0, 0.3, M.x); // opaca a partir de 0,3 (só some na transição)
     vec3 c = thermal(smoothstep(0.12, 1.0, f));
     c = mix(c, bg, hole * smoothstep(0.86, 1.0, f) * 0.85); // algumas têm o miolo escuro (anel)
-    col = mix(col, c, a * (0.62 + 0.38 * E));
+    col = mix(col, c, a * (0.9 + 0.1 * E)); // cor cheia: na referência a mancha nunca fica lavada
     glow += a;
   }
 
@@ -149,13 +153,14 @@ vec3 scene(vec2 p, vec3 M, float S, float E, float W, float WP) {
     float vis = smoothstep(0.20, 0.34, abs(p.y));            // só em cima e embaixo; o meio fica escuro
     float below = p.y < 0.0 ? 1.0 : 0.62;                    // embaixo mais forte
     float edge = smoothstep(0.24, 0.5, abs(p.y));            // mais vivo perto das bordas
-    float band = ring * vis * below * (0.35 + 0.65 * edge) * M.y;
+    float band = ring * vis * below * (0.35 + 0.65 * edge) * smoothstep(0.0, 0.35, M.y);
     col = mix(col, rippleColor(k + 0.5), clamp(band, 0.0, 1.0) * (0.7 + 0.3 * E));
     glow += band;
   }
 
   // ── Portal: cápsula vertical escura com a borda iridescente (o "bilhete" da referência) ──
   if (M.z > 0.001) {
+    float Mz = smoothstep(0.0, 0.4, M.z); // meio portal vira uma cápsula cinza: ou inteiro, ou nada
     vec2 d = p / vec2(min(0.27, aspect * 0.36), 0.40); // no celular, mais estreito que a tela
     float e = length(vec2(d.x, max(abs(d.y) - 0.35, 0.0) * sign(d.y) * 1.0 + (abs(d.y) <= 0.35 ? 0.0 : 0.0)));
     e = length(vec2(d.x, sign(d.y) * max(abs(d.y) - 0.38, 0.0))) ;
@@ -164,11 +169,11 @@ vec3 scene(vec2 p, vec3 M, float S, float E, float W, float WP) {
     float x = clamp((e - 1.0 - wob) * 0.85, 0.0, 1.0);
     vec3 rim = thermal(0.95 - x * 0.95 + 0.05 * sin(atan(d.y, d.x) * 2.0 + t * 0.3));
     float outside = smoothstep(0.985, 1.02, e + wob * 0.0);
-    col = mix(col, rim, halo * outside * M.z);
-    col = mix(col, bg * 0.9, (1.0 - outside) * M.z);         // miolo escuro
+    col = mix(col, rim, halo * outside * Mz);
+    col = mix(col, bg * 0.9, (1.0 - outside) * Mz);         // miolo escuro
     float line = smoothstep(0.02, 0.0, abs(e - 1.0 - wob));     // fio vermelho no contorno
-    col = mix(col, vec3(0.75, 0.16, 0.22), line * 0.7 * M.z);
-    glow += halo * M.z;
+    col = mix(col, vec3(0.75, 0.16, 0.22), line * 0.7 * Mz);
+    glow += halo * Mz;
   }
 
   // ── Hiperespaço: riscos de luz que saem do centro e aceleram ──
@@ -213,9 +218,9 @@ void main() {
   }
   vec3 bg = uTint;
 
-  // vinheta leve
+  // vinheta bem leve (a referência quase não tem; uma forte apaga as manchas, que ficam nas bordas)
   float v = smoothstep(1.25, 0.35, length(p * vec2(0.8, 1.0)));
-  col = mix(bg * 0.8, col, 0.55 + 0.45 * v);
+  col = mix(bg * 0.9, col, 0.85 + 0.15 * v);
   gl_FragColor = vec4(col, 1.0);
 }
 `;

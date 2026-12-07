@@ -104,12 +104,12 @@ export function TradingCard({
           <div className="relative mx-auto mt-[4%] grid aspect-square w-[78%] place-items-center rounded-full bg-[radial-gradient(circle_at_50%_40%,#2b2550,#0f0f16_70%)] ring-1 ring-white/10">
             {art}
           </div>
-          <div className="condensed mt-auto truncate text-[17cqw] leading-none text-white">{title}</div>
+          <div className="display-std mt-auto truncate text-[12.5cqw] leading-none text-white">{title}</div>
           <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/15 pt-3">
             {stats.map((s) => (
               <div key={s.label} className="min-w-0">
                 <div className="truncate text-[max(7px,3cqw)] font-bold uppercase tracking-[0.06em] text-white/55">{s.label}</div>
-                <div className="condensed text-[9cqw] text-white">{s.value}</div>
+                <div className="display-std text-[7.5cqw] text-white">{s.value}</div>
               </div>
             ))}
           </div>
@@ -133,7 +133,7 @@ export function CardPack({ lines, edge, foot, open = false, className = "" }: { 
       <div className="absolute inset-x-0 top-0 h-3 bg-[repeating-linear-gradient(90deg,#00000026_0_6px,transparent_6px_12px)]" aria-hidden />
       <div className="absolute inset-x-0 bottom-0 h-3 bg-[repeating-linear-gradient(90deg,#00000026_0_6px,transparent_6px_12px)]" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col justify-between p-[8%] pt-[12%] text-[#0c0c0c]">
-        <div className="condensed text-[19cqw] leading-[0.84]">
+        <div className="display-std text-[13.5cqw] leading-[0.95]">
           {lines.map((l) => (
             <div key={l}>{l}</div>
           ))}

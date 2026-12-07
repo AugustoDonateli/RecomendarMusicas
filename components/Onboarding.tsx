@@ -125,7 +125,7 @@ export function Onboarding() {
     <div className="mx-auto flex min-h-[calc(100svh-5rem)] w-full max-w-3xl flex-col items-center justify-center px-6 pb-28 pt-6 text-center">
       <p className="kicker rise text-white/70">{phase === "ready" ? "Tudo certo" : "Um minutinho"}</p>
       <h1 className="display rise d1 mt-2 text-lilac text-[clamp(2.3rem,5.6vw,4.6rem)]">{phase === "ready" ? "Pronto para recomendar." : "Lendo seu gosto musical"}</h1>
-      <p className="kicker rise d2 mx-auto mt-4 max-w-xl text-[1.05rem] leading-snug text-white/90">
+      <p className="lede rise d2 mx-auto mt-4 max-w-xl text-[1.08rem]">
         {phase === "idle" && me?.user.importedAt && "Sua biblioteca já foi importada. Você pode atualizar com o que ouviu desde então."}
         {phase === "importing" && "Lendo suas mais ouvidas, curtidas e playlists no Spotify…"}
         {phase === "analyzing" && "Analisando cada música: tags, áudio, época, popularidade e o olhar da IA. Na primeira vez leva alguns minutos."}

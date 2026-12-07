@@ -19,7 +19,7 @@ function Center({ children, wide = false }: { children: ReactNode; wide?: boolea
 }
 
 const H = "display text-lilac text-[clamp(2.1rem,4.6vw,4.1rem)]";
-const SUB = "kicker mx-auto mt-5 max-w-[34rem] text-[clamp(1rem,1.45vw,1.2rem)] leading-snug text-white/90";
+const SUB = "lede mx-auto mt-5 max-w-[34rem] text-[clamp(1.02rem,1.45vw,1.22rem)]";
 const NOTE = "mt-4 text-xs font-semibold text-white/45";
 
 function SpotifyCta({ big = false }: { big?: boolean }) {
@@ -92,7 +92,7 @@ export function Landing() {
       content: () => (
         <Center>
           <h2 className={`${H} rise !text-coral`}>Chega de recomendação genérica.</h2>
-          <p className={`${SUB} rise d1`}>Aqui não tem algoritmo feito pra milhões. Tem um modelo só seu, que aprende com cada play, cada pulo e cada música que você salva.</p>
+          <p className={`${SUB} rise d1 !text-[#f2aaa9]`}>Aqui não tem algoritmo feito pra milhões. Tem um modelo só seu, que aprende com cada play, cada pulo e cada música que você salva.</p>
         </Center>
       ),
     },
