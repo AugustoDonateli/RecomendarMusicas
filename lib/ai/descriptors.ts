@@ -3,7 +3,8 @@
 
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { anthropic, logUsage, model, structured } from "@/lib/ai/client";
+import { aiAvailable } from "@/lib/ai/budget";
+import { AiError, anthropic, logUsage, model, structured } from "@/lib/ai/client";
 import {
   CULTURAL_CONTEXTS,
   LANGUAGES,
@@ -121,6 +122,7 @@ export async function describeTracks(cards: TrackCard[], userId: string | null):
 
 /** Envia um lote para a Batch API (50% mais barato, demora até algumas horas). */
 export async function submitDescriptorBatch(cards: TrackCard[]): Promise<{ batchId: string; trackIds: string[] }> {
+  if (!(await aiAvailable())) throw new AiError("Teto mensal de gasto com IA atingido.");
   const groups: TrackCard[][] = [];
   for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
   const batch = await anthropic().messages.batches.create({

@@ -14,7 +14,13 @@ export const env = {
   spotifyClientId: () => required("SPOTIFY_CLIENT_ID"),
   spotifyClientSecret: () => process.env.SPOTIFY_CLIENT_SECRET || null,
   lastfmKey: () => required("LASTFM_API_KEY"),
-  claudeModel: () => process.env.CLAUDE_MODEL || "claude-opus-5-5",
+  // Haiku 5.5: o mais barato (US$0,10 / US$0,50 por milhão de tokens), uns 40x menos que o Opus.
+  claudeModel: () => process.env.CLAUDE_MODEL || "claude-haiku-5-5",
+  /** Teto de gasto com IA por mês (US$). Chegou nele, a IA desliga até o mês virar. */
+  aiMonthlyLimitUsd: () => {
+    const v = Number(process.env.AI_MONTHLY_LIMIT_USD);
+    return Number.isFinite(v) && v >= 0 && process.env.AI_MONTHLY_LIMIT_USD ? v : 1;
+  },
   supabaseUrl: () => required("SUPABASE_URL"),
   supabaseSecretKey: () => process.env.SUPABASE_SECRET_KEY || required("SUPABASE_SERVICE_ROLE_KEY"),
   sessionSecret: () => required("SESSION_SECRET"),

@@ -14,6 +14,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
     "@supabase/supabase-js": "^2.120.0",
+    "fflate": "^0.8.4",
+    "mpg123-decoder": "^1.0.3",
     "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

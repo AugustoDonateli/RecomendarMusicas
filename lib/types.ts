@@ -63,6 +63,8 @@ export type TrackCard = {
   bpm?: number | null;
   audio?: AudioFeatures | null;
   ai?: AiDescriptors | null;
+  /** Impressão digital do som (lib/features/sound.ts), medida na prévia. */
+  sound?: number[] | null;
 };
 
 /** Controles "escalares" do perfil, todos normalizados em [0, 1]. */

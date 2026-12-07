@@ -112,7 +112,7 @@ async function libraryContains(userId: string, ids: string[]): Promise<boolean[]
   }
 }
 
-async function playlistTrackIds(userId: string, playlistId: string): Promise<string[] | null> {
+export async function playlistTrackIds(userId: string, playlistId: string): Promise<string[] | null> {
   type Item = { item?: { id: string | null } | null; track?: { id: string | null } | null };
   const ids: string[] = [];
   let url: string | null = `/playlists/${playlistId}/items?limit=100`;

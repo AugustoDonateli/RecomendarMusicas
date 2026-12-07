@@ -25,6 +25,7 @@ export type DnaData = {
     cultures: (Share & { years: number[] })[];
     uses?: Share[];
     topArtists: Share[];
+    sound?: { measured: number; traits: Share[]; bpm: number | null } | null;
   };
   clusters: { id: string; name: string; label: string; size: number; examples: { id: string; name: string; artist: string; image: string | null }[] }[];
   weights: { positive: { label: string; weight: number }[]; negative: { label: string; weight: number }[] } | null;

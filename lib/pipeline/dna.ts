@@ -1,6 +1,7 @@
 // "Seu DNA musical": estatísticas do gosto, calculadas a partir da biblioteca
 // enriquecida (ponderada pela afinidade). Alimenta a página /dna e o dossiê da IA.
 
+import { bpmFromSound, SOUND_DIM, SOUND_LABELS } from "@/lib/features/soundLabels";
 import { audioValue, nicheScore, tempoValue } from "@/lib/features/trackVector";
 import { matchTag, VOCAB } from "@/lib/features/vocabulary";
 import type { TrackCard } from "@/lib/types";
@@ -22,11 +23,22 @@ export type Dna = {
   cultures: (Share & { years: number[] })[];
   uses: Share[];
   topArtists: Share[];
+  /** O que o "ouvido" mediu nas prévias (média ponderada, 0–100), e em quantas faixas. */
+  sound: { measured: number; traits: Share[]; bpm: number | null } | null;
 };
 
 const LANG_PT: Record<string, string> = { pt: "português", en: "inglês", es: "espanhol", ko: "coreano", ja: "japonês", fr: "francês", other: "outros", instrumental: "instrumental" };
 const VOCAL_PT: Record<string, string> = { female: "feminino", male: "masculino", mixed: "misto", none: "sem vocal" };
-const MOOD_PT: Record<string, string> = { melancholic: "melancólico", euphoric: "eufórico", chill: "tranquilo", aggressive: "agressivo", romantic: "romântico", nostalgic: "nostálgico", dark: "sombrio", uplifting: "pra cima" };
+const MOOD_PT: Record<string, string> = {
+  melancholic: "melancólico",
+  euphoric: "eufórico",
+  chill: "tranquilo",
+  aggressive: "agressivo",
+  romantic: "romântico",
+  nostalgic: "nostálgico",
+  dark: "sombrio",
+  uplifting: "pra cima",
+};
 const CULTURE_PT: Record<string, string> = {
   tiktok_viral: "viral no TikTok",
   soundtrack: "trilha de filme/série",
@@ -38,7 +50,16 @@ const CULTURE_PT: Record<string, string> = {
   sports: "esporte/torcida",
   seasonal: "data comemorativa",
 };
-const USE_PT: Record<string, string> = { gaming: "pra jogar", workout: "pra treinar", focus: "pra estudar/focar", driving: "pra dirigir", party: "pra festa", relax: "pra relaxar", sleep: "pra dormir", romance: "a dois" };
+const USE_PT: Record<string, string> = {
+  gaming: "pra jogar",
+  workout: "pra treinar",
+  focus: "pra estudar/focar",
+  driving: "pra dirigir",
+  party: "pra festa",
+  relax: "pra relaxar",
+  sleep: "pra dormir",
+  romance: "a dois",
+};
 
 function shares(counts: Map<string, number>, total: number, k = 10): Share[] {
   return [...counts.entries()]
@@ -70,8 +91,18 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
   let nicheW = 0;
   let aiTotal = 0;
   let enriched = 0;
+  const soundSum = new Array(SOUND_LABELS.length).fill(0);
+  let soundW = 0;
+  let measured = 0;
+  const soundBpms: number[] = [];
 
   for (const { card, weight: w } of items) {
+    if (card.sound?.length === SOUND_DIM) {
+      measured++;
+      soundW += w;
+      SOUND_LABELS.forEach((_, i) => (soundSum[i] += card.sound![i] * w));
+      if (card.sound[6] > 0.25) soundBpms.push(bpmFromSound(card.sound)); // só com batida
+    }
     if (card.tags?.length || card.ai) enriched++;
     const seen = new Set<number>();
     for (const t of [...(card.tags ?? []).slice(0, 6), ...(card.artistTags ?? []).slice(0, 4)]) {
@@ -125,6 +156,16 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
   return {
     tracks: items.length,
     enriched,
+    sound: measured
+      ? {
+          measured,
+          // Os traços que mais se destacam (longe do "meio"), pra mostrar como o seu som soa.
+          traits: SOUND_LABELS.map((label, i) => ({ label, pct: Math.round((100 * soundSum[i]) / soundW) }))
+            .sort((a, b) => Math.abs(b.pct - 50) - Math.abs(a.pct - 50))
+            .slice(0, 6),
+          bpm: soundBpms.length ? Math.round(soundBpms.sort((a, b) => a - b)[Math.floor(soundBpms.length / 2)]) : null,
+        }
+      : null,
     topTags: shares(tags, total, 15),
     scenes: shares(scenes, aiDen, 10),
     decades: shares(decades, total, 8).sort((a, b) => a.label.localeCompare(b.label)),
@@ -136,7 +177,10 @@ export function computeDna(items: { card: TrackCard; weight: number }[]): Dna {
     moods: shares(moods, aiDen, 8),
     cultures: shares(cultures, aiDen, 7).map((s) => ({
       ...s,
-      years: [...(cultureYears.get(s.label)?.entries() ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([y]) => y),
+      years: [...(cultureYears.get(s.label)?.entries() ?? [])]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([y]) => y),
     })),
     uses: shares(uses, aiDen, 8),
     topArtists: shares(artists, total, 12),

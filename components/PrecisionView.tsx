@@ -25,6 +25,8 @@ type Data = {
   calibration: Bucket[];
   offline: { hitRate: number; ndcg: number; hidden: number; k: number; candidates: number; chance: number } | null;
   aiCost30d: number;
+  aiMonth: number;
+  aiLimit: number;
   totals: { recommendations: number; signals: number };
 };
 
@@ -155,7 +157,9 @@ export function PrecisionView() {
         </div>
       </section>
 
-      <p className="mt-10 text-xs font-semibold text-white/40">Custo da IA nos últimos 30 dias: US$ {data.aiCost30d.toFixed(2)}</p>
+      <p className="mt-10 text-xs font-semibold text-white/40">
+        IA neste mês: US$ {data.aiMonth.toFixed(2)} de US$ {data.aiLimit.toFixed(2)} (teto mensal; chegou nele, a IA descansa até o mês virar e o site segue sem ela).
+      </p>
     </div>
   );
 }

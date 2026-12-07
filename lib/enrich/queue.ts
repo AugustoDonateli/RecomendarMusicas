@@ -2,16 +2,18 @@
 // faixa, em pedaços pequenos (cada "tick" trabalha alguns segundos e para).
 
 import { collectDescriptorBatch, describeTracks, submitDescriptorBatch } from "@/lib/ai/descriptors";
+import { aiAvailable } from "@/lib/ai/budget";
 import { chunks, db, inChunks, must } from "@/lib/db/supabase";
 import { getCards, getFeatureRows, getTrackRows, patchFeatures, refreshVectors, yearFromRelease } from "@/lib/db/catalog";
 import { artistListeners, artistTopTags, trackInfo, trackTopTags } from "@/lib/enrich/lastfm";
 import { firstReleaseYear } from "@/lib/enrich/musicbrainz";
-import { trackByIsrc } from "@/lib/enrich/deezer";
+import { trackByIsrc, trackBySearch, trackWithPreview } from "@/lib/enrich/deezer";
+import { soundFromPreview } from "@/lib/features/sound";
 import { audioFeatures } from "@/lib/enrich/reccobeats";
 import { env } from "@/lib/env";
 import { normalizeArtist } from "@/lib/util/text";
 
-export type JobKind = "lastfm_track" | "lastfm_artist" | "audio" | "deezer" | "musicbrainz" | "ai";
+export type JobKind = "lastfm_track" | "lastfm_artist" | "audio" | "deezer" | "musicbrainz" | "sound" | "ai";
 type Job = { id: number; kind: JobKind; ref: string; priority: number; attempts: number };
 
 const MB_TOP_N = 200; // MusicBrainz é lento (1/s): só para as faixas mais importantes
@@ -47,7 +49,8 @@ export async function enqueueForTracks(trackIds: string[], priority: Map<string,
     jobs.push({ kind: "lastfm_track", ref: t.spotify_id, priority: p });
     jobs.push({ kind: "audio", ref: t.spotify_id, priority: p });
     if (opts.ai !== false) jobs.push({ kind: "ai", ref: t.spotify_id, priority: p });
-    if (t.isrc) jobs.push({ kind: "deezer", ref: t.spotify_id, priority: p });
+    jobs.push({ kind: "deezer", ref: t.spotify_id, priority: p }); // sem ISRC, procura por nome (e descobre o ISRC)
+    jobs.push({ kind: "sound", ref: t.spotify_id, priority: p - 5 }); // ouvido: depois do resto (é o mais pesado)
     if (t.isrc && rank < MB_TOP_N) jobs.push({ kind: "musicbrainz", ref: t.spotify_id, priority: p });
     const a = t.artist_names[0];
     if (a) artists.set(a, Math.max(artists.get(a) ?? 0, p));
@@ -186,9 +189,16 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
     await Promise.all(
       jobs.map(async (j) => {
         const t = rows.get(j.ref);
-        if (!t?.isrc) return mark([j.id], "done");
+        if (!t) return mark([j.id], "done");
         try {
-          const d = await trackByIsrc(t.isrc);
+          const d = t.isrc ? await trackByIsrc(t.isrc) : t.artist_names[0] ? await trackBySearch(t.artist_names[0], t.name) : null;
+          // Faixa que veio só com o básico (histórico): o Deezer completa o ISRC e a capa.
+          if (d && !t.isrc && (d.isrc || d.cover)) {
+            const fill: Record<string, string> = {};
+            if (d.isrc) fill.isrc = d.isrc;
+            if (d.cover && !t.album_image_url) fill.album_image_url = d.cover;
+            await db().from("tracks").update(fill).eq("spotify_id", t.spotify_id);
+          }
           const f = feats.get(j.ref);
           const patch: Record<string, unknown> = {};
           if (d?.bpm) patch.bpm = d.bpm;
@@ -228,9 +238,34 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
     }
   }
 
+  // ── Ouvido (baixa a prévia de 30 s e mede o som; 3 por vez, pra não estourar a memória) ──
+  if (want("sound") && timeLeft() > 6000) {
+    const jobs = await pending("sound", Math.max(3, Math.min(30, Math.floor((timeLeft() - 4000) / 400))), opts.refs);
+    const rows = await getTrackRows(jobs.map((j) => j.ref));
+    for (const group of chunks(jobs, 3)) {
+      if (timeLeft() < 4000) break;
+      await Promise.all(
+        group.map(async (j) => {
+          const t = rows.get(j.ref);
+          if (!t) return mark([j.id], "done");
+          try {
+            const d = await trackWithPreview(t);
+            const s = d?.preview ? await soundFromPreview(d.preview) : null;
+            await patchFeatures(j.ref, s ? { sound: s } : {}, ["sound", s ? "ok" : "missing"]);
+            if (s) touched.add(j.ref);
+            await mark([j.id], "done");
+            processed++;
+          } catch (e) {
+            await failOrRetry(j, e);
+          }
+        }),
+      );
+    }
+  }
+
   // ── IA (descrições) ──
   let batchesInFlight = 0;
-  if (want("ai") && env.hasAnthropic()) {
+  if (want("ai") && (await aiAvailable())) {
     // 1) Lotes já enviados: terminaram?
     const batches = must(await db().from("ai_batches").select("id, track_ids").eq("status", "submitted"), "ler lotes") as { id: string; track_ids: string[] }[];
     for (const b of batches) {
@@ -308,7 +343,7 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
 
   const counts: Record<string, number> = {};
   // Sem chave da Anthropic, as descrições da IA ficam para depois e não seguram o "pronto".
-  const kinds: JobKind[] = ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", ...(env.hasAnthropic() ? (["ai"] as JobKind[]) : [])];
+  const kinds: JobKind[] = ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", "sound", ...(env.hasAnthropic() ? (["ai"] as JobKind[]) : [])];
   for (const kind of kinds) {
     const { count } = await db().from("enrichment_jobs").select("id", { count: "exact", head: true }).eq("kind", kind).in("status", ["pending", "running"]);
     counts[kind] = count ?? 0;

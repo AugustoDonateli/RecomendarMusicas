@@ -14,6 +14,8 @@ export const SIGNAL_WEIGHTS = {
   thumb_down: -1.0,
   known: 0.3, // "já conheço": conta para o gosto, mas sai das novidades
   ignored: -0.05, // viu no topo e não deu play
+  swipe_right: 0.7, // modo deslizar: curtiu pela prévia
+  swipe_left: -0.6, // modo deslizar: não curtiu pela prévia
 } as const;
 
 export type SignalType = keyof typeof SIGNAL_WEIGHTS;
@@ -32,6 +34,8 @@ export const SIGNAL_LABELS: Record<SignalType, string> = {
   thumb_down: "não gostei",
   known: "já conhecia",
   ignored: "ignorou",
+  swipe_right: "curtiu pela prévia",
+  swipe_left: "dispensou pela prévia",
 };
 
 /** Converte o progresso de escuta no player num sinal. */

@@ -21,6 +21,7 @@ const Patch = z.object({
       saved: z.boolean(),
       recent: z.boolean(),
       playlists: z.boolean(),
+      history: z.boolean(),
       excludedPlaylists: z.array(z.string()),
     })
     .partial()

@@ -1,4 +1,6 @@
 import type { NextRequest } from "next/server";
+import { env } from "@/lib/env";
+import { aiSpentThisMonth } from "@/lib/ai/budget";
 import { requireUser, route } from "@/lib/api";
 import { db, must } from "@/lib/db/supabase";
 import { getVectors } from "@/lib/db/catalog";
@@ -47,8 +49,8 @@ export const GET = route(async (req: NextRequest) => {
     if (t.has("skip")) s.skip++;
     if (t.has("save") || t.has("like_later")) s.saved++;
     if (t.has("listen_later") || t.has("listen_repeat")) s.later++;
-    if (t.has("thumb_up")) s.thumbsUp++;
-    if (t.has("thumb_down")) s.thumbsDown++;
+    if (t.has("thumb_up") || t.has("swipe_right")) s.thumbsUp++;
+    if (t.has("thumb_down") || t.has("swipe_left")) s.thumbsDown++;
     weeks.set(w, s);
   }
 
@@ -83,6 +85,8 @@ export const GET = route(async (req: NextRequest) => {
     calibration: await getCalibration(uid),
     offline,
     aiCost30d: cost.reduce((s, c) => s + Number(c.cost_usd), 0),
+    aiMonth: await aiSpentThisMonth(),
+    aiLimit: env.aiMonthlyLimitUsd(),
     totals: { recommendations: recs.length, signals: events.length },
   };
 });

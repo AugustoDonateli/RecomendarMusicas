@@ -771,3 +771,39 @@ input[type="range"]:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* Pacote do dia: o pacote treme enquanto é embalado; cada carta chega deslizando. */
+@keyframes pack-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-2.5deg) translateY(-1%);
+  }
+  40% {
+    transform: rotate(2deg);
+  }
+  60% {
+    transform: rotate(-1.5deg) translateY(-0.5%);
+  }
+  80% {
+    transform: rotate(1deg);
+  }
+}
+.pack-wiggle {
+  animation: pack-wiggle 0.9s var(--ease-in-out) infinite;
+}
+@keyframes card-deal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18%, 0) rotate(-4deg) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.card-deal {
+  animation: card-deal 0.55s var(--ease-out) both;
+}

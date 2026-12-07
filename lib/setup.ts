@@ -60,13 +60,18 @@ async function checkDatabase(): Promise<{ ok: boolean; hint: string }> {
       db().from("app_users").select("id").limit(1),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000)),
     ]);
-    if (!res.error) return { ok: true, hint: "Conectado, tabelas encontradas." };
+    if (!res.error) {
+      // Atualização 0002 (playlist semanal, pacote do dia, retrospectiva, ouvido).
+      const v2 = await db().from("daily_packs").select("day").limit(1);
+      if (v2.error) return { ok: false, hint: "Falta a atualização do banco: rode supabase/migrations/0002_weekly_pack_monthly_sound.sql no SQL Editor do Supabase." };
+      return { ok: true, hint: "Conectado, tabelas encontradas." };
+    }
     const { code = "", message = "" } = res.error as { code?: string; message?: string };
     const status = (res as { status?: number }).status;
     if (!status || /fetch failed/i.test(message)) throw new Error("sem conexão");
     if (code === "42501" || /permission denied/i.test(message)) return { ok: false, hint: "Essa chave não tem acesso às tabelas: use a Secret key (sb_secret_…), não a publishable." };
     if (status === 401 || /invalid api key|jwt|unauthorized/i.test(message)) return { ok: false, hint: "A Secret key do Supabase não foi aceita: confira se copiou a chave inteira e do projeto certo." };
-    if (code === "42P01" || code === "PGRST205" || /does not exist|could not find the table/i.test(message)) return { ok: false, hint: "As tabelas não existem: rode supabase/migrations/0001_init.sql no SQL Editor do Supabase." };
+    if (code === "42P01" || code === "PGRST205" || /does not exist|could not find the table/i.test(message)) return { ok: false, hint: "As tabelas não existem: rode os arquivos de supabase/migrations/ (0001 e depois 0002) no SQL Editor do Supabase." };
     return { ok: false, hint: "O banco respondeu com erro. Confira a URL e a chave do Supabase." };
   } catch {
     return { ok: false, hint: "Não conectou ao Supabase: confira a URL (https://<id>.supabase.co) e se o projeto não está pausado." };

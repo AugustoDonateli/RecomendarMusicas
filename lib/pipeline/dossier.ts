@@ -1,9 +1,9 @@
 // Atualiza o dossiê do gosto (a IA como "cientista do seu gosto").
 
 import { writeDossier, type Dossier } from "@/lib/ai/dossier";
+import { aiAvailable } from "@/lib/ai/budget";
 import { db, must } from "@/lib/db/supabase";
 import { getCards, getVectors } from "@/lib/db/catalog";
-import { env } from "@/lib/env";
 import { FEATURE_LABELS, FEATURE_SEGMENT } from "@/lib/features/trackVector";
 import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { computeDna, dnaToText } from "@/lib/pipeline/dna";
@@ -44,7 +44,7 @@ export async function hypothesisResults(userId: string): Promise<{ id: string; t
 }
 
 export async function refreshDossier(userId: string): Promise<StoredDossier | null> {
-  if (!env.hasAnthropic()) return null;
+  if (!(await aiAvailable())) return null;
   const library = (await getLibrary(userId)).sort((a, b) => b.affinity - a.affinity).slice(0, 800);
   const cards = await getCards(library.map((l) => l.trackId));
   const items = library.filter((l) => cards.has(l.trackId)).map((l) => ({ card: cards.get(l.trackId)!.card, weight: l.affinity }));
@@ -65,7 +65,7 @@ export async function refreshDossier(userId: string): Promise<StoredDossier | nu
 
   const vecs = await getVectors(library.map((l) => l.trackId));
   const weighted = library.filter((l) => vecs.has(l.trackId)).map((l) => ({ x: vecs.get(l.trackId)!, w: l.affinity }));
-  const w = weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 12, (i) => FEATURE_SEGMENT[i] === "bias");
+  const w = weightsByImpact(model.posterior, FEATURE_LABELS, weighted, 12, (i) => FEATURE_SEGMENT[i] === "bias" || FEATURE_SEGMENT[i] === "timbre");
   const weightsText = [
     `Puxa pra cima: ${w.positive.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,
     `Puxa pra baixo: ${w.negative.map((d) => `${d.label} (${d.weight.toFixed(2)})`).join(", ")}`,
@@ -102,7 +102,7 @@ export async function refreshDossier(userId: string): Promise<StoredDossier | nu
 
 /** A cada ~25 sinais novos, o dossiê é reescrito (no fundo, sem o usuário esperar). */
 export async function maybeRefreshDossier(userId: string, every = 25): Promise<boolean> {
-  if (!env.hasAnthropic()) return false;
+  if (!(await aiAvailable())) return false;
   const last = await getLatestDossier(userId);
   const count = await eventCount(userId);
   if (last && count - last.eventsCount < every) return false;

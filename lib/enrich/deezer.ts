@@ -16,18 +16,42 @@ async function dz<T>(path: string): Promise<T | null> {
   return res.data;
 }
 
-export type DeezerTrack = { bpm: number | null; rank: number | null; releaseDate: string | null; artistId: number | null };
+export type DeezerTrack = { bpm: number | null; rank: number | null; releaseDate: string | null; artistId: number | null; isrc: string | null; cover: string | null; preview: string | null };
 
-export async function trackByIsrc(isrc: string): Promise<DeezerTrack | null> {
-  type R = { bpm?: number; rank?: number; release_date?: string; artist?: { id: number } };
-  const r = await dz<R>(`/track/isrc:${encodeURIComponent(isrc)}`);
-  if (!r) return null;
+type DzTrack = { id?: number; bpm?: number; rank?: number; release_date?: string; isrc?: string; preview?: string; artist?: { id: number }; album?: { cover_medium?: string } };
+
+function mapTrack(r: DzTrack): DeezerTrack {
   return {
     bpm: r.bpm && r.bpm > 0 ? r.bpm : null,
     rank: r.rank && r.rank > 0 ? r.rank : null,
     releaseDate: r.release_date && !r.release_date.startsWith("0000") ? r.release_date : null,
     artistId: r.artist?.id ?? null,
+    isrc: r.isrc || null,
+    cover: r.album?.cover_medium || null,
+    preview: r.preview || null,
   };
+}
+
+export async function trackByIsrc(isrc: string): Promise<DeezerTrack | null> {
+  const r = await dz<DzTrack>(`/track/isrc:${encodeURIComponent(isrc)}`);
+  return r ? mapTrack(r) : null;
+}
+
+/** A faixa no Deezer com prévia: pelo ISRC e, se não achar (ou vier sem prévia), pelo nome. */
+export async function trackWithPreview(t: { isrc: string | null; artist_names: string[]; name: string }): Promise<DeezerTrack | null> {
+  let d = t.isrc ? await trackByIsrc(t.isrc) : null;
+  if (!d?.preview && t.artist_names[0]) d = (await trackBySearch(t.artist_names[0], t.name)) ?? d;
+  return d;
+}
+
+/** Sem ISRC (ex.: músicas que vieram só do histórico): procura por artista + nome. Também devolve o ISRC e a capa. */
+export async function trackBySearch(artist: string, title: string): Promise<DeezerTrack | null> {
+  const q = `artist:"${artist.replace(/"/g, "")}" track:"${title.replace(/"/g, "")}"`;
+  const found = await dz<{ data?: { id: number }[] }>(`/search/track?q=${encodeURIComponent(q)}&limit=1`);
+  const id = found?.data?.[0]?.id;
+  if (!id) return null;
+  const r = await dz<DzTrack>(`/track/${id}`);
+  return r ? mapTrack(r) : null;
 }
 
 export async function searchArtistId(name: string): Promise<number | null> {

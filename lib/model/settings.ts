@@ -25,6 +25,7 @@ export type SourceToggles = {
   saved: boolean;
   recent: boolean;
   playlists: boolean;
+  history: boolean;
   excludedPlaylists: string[];
 };
 
@@ -70,7 +71,7 @@ export function defaultSettings(): UserSettings {
     languages: [],
     aiFilter: true,
     maxPerArtist: 2,
-    sources: { top_short: true, top_medium: true, top_long: true, saved: true, recent: true, playlists: true, excludedPlaylists: [] },
+    sources: { top_short: true, top_medium: true, top_long: true, saved: true, recent: true, playlists: true, history: true, excludedPlaylists: [] },
   };
 }
 

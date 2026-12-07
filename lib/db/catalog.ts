@@ -28,6 +28,7 @@ export type FeatureRow = {
   bpm: number | null;
   audio: AudioFeatures | null;
   ai_descriptors: AiDescriptors | null;
+  sound: number[] | null;
   vector: number[] | null;
   vector_version: number | null;
   sources: Record<string, string>;
@@ -114,6 +115,7 @@ export function buildCard(track: TrackRow, f: FeatureRow | undefined, artist: Ar
     bpm: f?.bpm ?? null,
     audio: f?.audio ?? null,
     ai: f?.ai_descriptors ?? null,
+    sound: f?.sound ?? null,
   };
 }
 

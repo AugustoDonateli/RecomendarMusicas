@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { beaconEvents, getJson, sendJson, streamNdjson, type Me } from "@/components/client";
+import { DiscoverTabs } from "@/components/DiscoverTabs";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { HoloDefs, HoloShape, TradingCard, type HoloKind } from "@/components/fx/Objects";
 import { SpotifyPlayer, type ListenResult, type NowPlaying } from "@/components/SpotifyPlayer";
@@ -259,6 +260,7 @@ export function Discover() {
   return (
     <div className="mx-auto w-full max-w-6xl px-6 pb-44 pt-6">
       <HoloDefs />
+      <DiscoverTabs current="/descobrir" />
       <header className="rise">
         <p className="kicker text-lilac text-lg">Descobrir</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,5.4vw,4.6rem)]">O que a gente ouve hoje?</h1>

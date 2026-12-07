@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson, type Me } from "@/components/client";
 import { useBackdrop } from "@/components/fx/Backdrop";
+import { HistoryUpload } from "@/components/HistoryUpload";
+import { WeeklyPlaylist } from "@/components/WeeklyPlaylist";
 
 type Mode = "auto" | "manual" | "locked";
 type Scalar = { mode: Mode; value: number; learned: number; evidence: number };
@@ -13,7 +15,7 @@ type Settings = {
   languages: string[];
   aiFilter: boolean;
   maxPerArtist: number;
-  sources: { top_short: boolean; top_medium: boolean; top_long: boolean; saved: boolean; recent: boolean; playlists: boolean; excludedPlaylists: string[] };
+  sources: { top_short: boolean; top_medium: boolean; top_long: boolean; saved: boolean; recent: boolean; playlists: boolean; history: boolean; excludedPlaylists: string[] };
 };
 type Resp = { settings: Settings; effective: Record<string, number>; info: Record<string, { label: string; left: string; right: string }> };
 
@@ -34,6 +36,7 @@ const SOURCES: [keyof Omit<Settings["sources"], "excludedPlaylists">, string][] 
   ["saved", "Músicas curtidas"],
   ["recent", "Tocadas recentemente"],
   ["playlists", "Minhas playlists"],
+  ["history", "Histórico completo (arquivo do Spotify)"],
 ];
 
 export function SettingsView() {
@@ -228,6 +231,14 @@ export function SettingsView() {
         </div>
       </Section>
 
+      <Section id="semanal" title="Playlist semanal" sub="Sem precisar abrir o site: toda semana chegam novidades no seu Spotify, e o que você faz com elas lá ensina o modelo.">
+        <WeeklyPlaylist />
+      </Section>
+
+      <Section id="historico" title="Histórico completo" sub="Anos de reproduções em vez das últimas 50: o modelo fica bem mais certeiro e nada que você já ouviu volta como novidade.">
+        <HistoryUpload />
+      </Section>
+
       <Section title="Seus dados">
         <div className="panel flex flex-wrap items-center justify-between gap-4 !border-coral/30 p-5">
           <p className="text-sm text-white/60">Apaga seu modelo, sinais, dossiê e histórico importado deste site.</p>
@@ -240,9 +251,9 @@ export function SettingsView() {
   );
 }
 
-function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+function Section({ id, title, sub, children }: { id?: string; title: string; sub?: string; children: React.ReactNode }) {
   return (
-    <section className="rise mt-14">
+    <section id={id} className="rise mt-14 scroll-mt-24">
       <h2 className="kicker text-xl text-lilac md:text-2xl">{title}</h2>
       {sub && <p className="mt-1 text-sm text-white/55">{sub}</p>}
       <div className="mt-5">{children}</div>

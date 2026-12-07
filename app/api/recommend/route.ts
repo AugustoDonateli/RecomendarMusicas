@@ -14,6 +14,7 @@ const Body = z.object({
   playlistId: z.string().nullish(),
   distance: z.number().min(1).max(10).nullish(),
   count: z.number().min(5).max(30).optional(),
+  origin: z.enum(["swipe", "pack"]).optional(),
 });
 
 export const POST = route(async (req: NextRequest) => {
@@ -29,7 +30,7 @@ export const POST = route(async (req: NextRequest) => {
 /** A última lista gerada (para não perder ao recarregar a página). */
 export const GET = route(async (req: NextRequest) => {
   const uid = requireUser(req);
-  const batch = must(await db().from("recommendation_batches").select("id, mode, params, created_at").eq("user_id", uid).order("created_at", { ascending: false }).limit(1).maybeSingle(), "ler lote") as {
+  const batch = must(await db().from("recommendation_batches").select("id, mode, params, created_at").eq("user_id", uid).in("mode", ["style", "track", "playlist", "random", "surprise"]).order("created_at", { ascending: false }).limit(1).maybeSingle(), "ler lote") as {
     id: string;
     mode: string;
     params: { note?: string | null; pattern?: PatternInfo | null } | null;

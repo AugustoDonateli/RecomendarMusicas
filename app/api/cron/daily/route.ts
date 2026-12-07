@@ -2,6 +2,8 @@ import type { NextRequest } from "next/server";
 import { db, must } from "@/lib/db/supabase";
 import { processTick } from "@/lib/enrich/queue";
 import { env } from "@/lib/env";
+import { packDay } from "@/lib/pack/rarity";
+import { ensureMonthSnapshot, monthOf, prevMonth } from "@/lib/pipeline/monthly";
 import { maybeRefreshDossier } from "@/lib/pipeline/dossier";
 import { checkSpotifySignals } from "@/lib/spotify/signals";
 
@@ -39,7 +41,9 @@ export async function GET(req: NextRequest) {
     try {
       const s = await checkSpotifySignals(u.id, { force: true });
       const d = await maybeRefreshDossier(u.id);
-      report[u.id] = { ...s, dossier: d };
+      // Dia 1º: guarda a foto do mês que acabou (retrospectiva mensal).
+      const month = packDay().endsWith("-01") ? await ensureMonthSnapshot(u.id, prevMonth(monthOf())).then((x) => !!x).catch(() => false) : undefined;
+      report[u.id] = { ...s, dossier: d, month };
     } catch (e) {
       report[u.id] = { error: (e as Error).message };
     }

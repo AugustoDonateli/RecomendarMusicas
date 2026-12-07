@@ -13,9 +13,10 @@ import {
 } from "@/lib/types";
 import { clamp } from "@/lib/util/text";
 import { VOCAB, VOCAB_SIZE, tagsToVocab } from "@/lib/features/vocabulary";
+import { SOUND_DIM, SOUND_LABELS, TIMBRE_DIM } from "@/lib/features/soundLabels";
 
 /** Mude este número sempre que o layout do vetor mudar (força recálculo). */
-export const VECTOR_VERSION = 2;
+export const VECTOR_VERSION = 3;
 
 const AUDIO_KEYS = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "speechiness"] as const;
 const TEMPO_CENTERS = [80, 110, 140];
@@ -102,6 +103,8 @@ export const SEGMENTS: Segment[] = [
   { name: "use", size: USE_CONTEXTS.length, labels: USE_CONTEXTS.map((k) => USE_LABELS[k]) },
   { name: "culture", size: CULTURAL_CONTEXTS.length, labels: CULTURAL_CONTEXTS.map((k) => LABELS_PT[k]) },
   { name: "viral_year", size: VIRAL_YEARS.length, labels: VIRAL_YEARS.map((y) => `viralizou em ${y}`) },
+  { name: "sound", size: SOUND_LABELS.length, labels: [...SOUND_LABELS] },
+  { name: "timbre", size: TIMBRE_DIM, labels: Array.from({ length: TIMBRE_DIM }, (_, i) => `timbre ${i + 1}`) },
   { name: "bias", size: 1, labels: ["(base)"] },
 ];
 
@@ -249,6 +252,12 @@ export function buildTrackVector(card: TrackCard): number[] {
     }
   }
   v.push(...culture, ...viral);
+
+  // Ouvido (o som medido na prévia): centrado em 0, então ausente = "som médio", não influencia.
+  // O timbre pesa menos: são 10 números abstratos que não podem dominar a semelhança.
+  const s = card.sound?.length === SOUND_DIM ? card.sound : null;
+  v.push(...SOUND_LABELS.map((_, i) => (s ? (s[i] - 0.5) * 1.6 : 0)));
+  v.push(...Array.from({ length: TIMBRE_DIM }, (_, i) => (s ? (s[SOUND_LABELS.length + i] - 0.5) * 1.0 : 0)));
 
   v.push(1); // bias
 

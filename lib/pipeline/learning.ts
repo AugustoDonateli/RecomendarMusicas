@@ -34,6 +34,7 @@ export async function getLibrary(userId: string, settings?: UserSettings): Promi
   }
   const allow = (src: string) => {
     if (src.startsWith("playlist:")) return s.sources.playlists && !s.sources.excludedPlaylists.includes(src.slice(9));
+    if (src.startsWith("history")) return s.sources.history !== false; // histórico completo (e as que ele só pulava)
     return (s.sources as unknown as Record<string, boolean>)[src] !== false;
   };
   return rows
@@ -103,7 +104,10 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   let settings = await getSettings(userId);
   const library = await getLibrary(userId, settings);
   const vectors = await getVectors(library.map((l) => l.trackId));
-  const positives = library.filter((l) => vectors.has(l.trackId));
+  // As que a pessoa só pulava no histórico ensinam o contrário; as ouvidas de passagem (peso < 0,12)
+  // servem só pra não serem recomendadas de novo, não pra ensinar.
+  const rejected = library.filter((l) => vectors.has(l.trackId) && l.sources.length === 1 && l.sources[0] === "history_skip");
+  const positives = library.filter((l) => vectors.has(l.trackId) && l.affinity >= 0.12 && !(l.sources.length === 1 && l.sources[0] === "history_skip"));
 
   // Negativos fracos: faixas do catálogo que não estão na biblioteca (ex.: candidatas antigas).
   const libSet = new Set(library.map((l) => l.trackId));
@@ -124,6 +128,7 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
     ...positives.map((l) => ({ x: vectors.get(l.trackId)!, signal: 0.3 + 0.7 * l.affinity })),
     ...negatives.map((n) => ({ x: n.vector, signal: -0.2 })),
     ...background.map((x) => ({ x, signal: -0.2 })),
+    ...rejected.map((r) => ({ x: vectors.get(r.trackId)!, signal: -0.35 })),
   ];
 
   // Sinais (comportamento) — decaem com o tempo (meia-vida ~90 dias).
@@ -218,7 +223,7 @@ export async function knownTrackIds(userId: string): Promise<{ library: Set<stri
 }
 
 export async function deleteUserData(userId: string) {
-  for (const t of ["events", "recommendations", "recommendation_batches", "exports", "dossiers", "user_models", "user_settings", "user_playlists", "user_tracks", "oauth_tokens"]) {
+  for (const t of ["events", "recommendations", "recommendation_batches", "exports", "daily_packs", "monthly_snapshots", "dossiers", "user_models", "user_settings", "user_playlists", "user_tracks", "oauth_tokens"]) {
     await db().from(t).delete().eq("user_id", userId);
   }
   await db().from("app_users").delete().eq("id", userId);

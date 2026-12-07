@@ -88,6 +88,9 @@ export function DnaView() {
               </svg>
               Ver minha retrospectiva
             </button>
+            <Link href="/dna/mes" className="btn btn-lilac">
+              Retrospectiva do mês
+            </Link>
             <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
               {refreshing ? "A IA está relendo seu gosto…" : "Atualizar dossiê"}
             </button>
@@ -248,6 +251,11 @@ export function DnaView() {
                 max={100}
               />
             </Panel>
+            {dna.sound && (
+              <Panel title="Ouvido" sub={`Medido no som de ${dna.sound.measured.toLocaleString("pt-BR")} prévias${dna.sound.bpm ? ` · BPM mediano ${dna.sound.bpm}` : ""}`}>
+                <BarList data={dna.sound.traits} max={100} />
+              </Panel>
+            )}
             {dna.moods.length > 0 && (
               <Panel title="Humores">
                 <BarList data={dna.moods} />

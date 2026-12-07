@@ -6,6 +6,7 @@
 // → 7. ranking estágio 2 (Claude, com dossiê e hipóteses) → 8. calibração → salva.
 
 import { aiCandidates } from "@/lib/ai/candidates";
+import { aiAvailable } from "@/lib/ai/budget";
 import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
 import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
@@ -14,7 +15,6 @@ import { getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
 import { artistTopTracks, similarArtists, similarTracks, tagTopTracks } from "@/lib/enrich/lastfm";
 import { enrichNow } from "@/lib/enrich/queue";
-import { env } from "@/lib/env";
 import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, trackScalars } from "@/lib/features/trackVector";
 import { VOCAB } from "@/lib/features/vocabulary";
 import { backgroundVectors, lookalikeVectors, presenceOf } from "@/lib/model/background";
@@ -44,6 +44,8 @@ export type RecommendRequest = {
   playlistId?: string | null;
   distance?: number | null; // 1..10 (modo aleatório)
   count?: number;
+  /** Quem pediu, quando não é a tela Descobrir (a lista não aparece lá como "a última"). */
+  origin?: "weekly" | "pack" | "swipe";
 };
 
 export type RecItem = {
@@ -275,7 +277,8 @@ function focusText(f: SetFocus): string {
 function modelReason(c: Candidate, mean: number[]): string {
   const contrib = c.vector
     .map((x, i) => ({ i, v: x * mean[i] }))
-    .filter((d) => FEATURE_SEGMENT[d.i] !== "bias" && d.v > 0)
+    // (o som é centrado em 0: "som brilhante" só vale como motivo se a faixa é brilhante mesmo)
+    .filter((d) => d.v > 0 && FEATURE_SEGMENT[d.i] !== "bias" && FEATURE_SEGMENT[d.i] !== "timbre" && (FEATURE_SEGMENT[d.i] !== "sound" || c.vector[d.i] > 0))
     .sort((a, b) => b.v - a.v)
     .slice(0, 2)
     .map((d) => FEATURE_LABELS[d.i].toLowerCase());
@@ -331,7 +334,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     knownKeys.add(trackKey(t.artist_names[0] ?? "", t.name)); // nada de outra versão da mesma música
     await enrichNow([t.spotify_id], 8000);
     const card = (await getCards([t.spotify_id])).get(t.spotify_id)?.card;
-    if (card && !card.ai && env.hasAnthropic()) {
+    if (card && !card.ai && (await aiAvailable())) {
       const d = await safe(describeTracks([card], userId), new Map());
       const desc = d.get(t.spotify_id);
       if (desc) await patchFeatures(t.spotify_id, { ai_descriptors: desc }, ["ai", "ok"]);
@@ -418,7 +421,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   stats.seeds = seeds.length;
 
   // O fio condutor do conjunto, nas palavras da IA (lê o nome, as faixas e o padrão medido).
-  if (focus && env.hasAnthropic()) {
+  if (focus && (await aiAvailable())) {
     progress("A IA está lendo a playlist para entender o fio condutor…", 10);
     const lines = weightedSample(focus.memberCards, () => 1, 60, rng).map((c) => cardLine(c));
     focus.theme = await safe(analyzeSet({ userId, name: focus.name, kind: focus.kind, trackLines: lines, profileText: profileText(focus.profile) }), null);
@@ -510,7 +513,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   })();
 
   const aiTask = (async () => {
-    if (!env.hasAnthropic()) return;
+    if (!(await aiAvailable())) return;
     const sample = [...libRows.values()].slice(0, 120).map((t) => `${t.artist_names[0]} – ${t.name}`);
     const sugg = await safe(
       aiCandidates({ userId, dossier, modeText: modeWithFocus(), preferencesText: preferencesText(settings), knownArtists, knownSample: sample, count: req.mode === "surprise" ? 40 : 25 }),
@@ -621,7 +624,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let ranked = rankCandidates(cands, rankCtx());
 
   // A IA descreve as melhores que ainda não têm descrição (vocal, produção, contexto cultural…).
-  if (env.hasAnthropic()) {
+  if ((await aiAvailable())) {
     const top = ranked.slice(0, 60).filter((c) => !c.card.ai);
     if (top.length) {
       progress(`A IA está ouvindo de perto as ${top.length} melhores candidatas…`, 66);
@@ -647,7 +650,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let picks: { c: Candidate; pct: number; reason: string; hypothesisId: string | null }[] = [];
   let note: string | null = null;
   const testing = dossier?.hypotheses.filter((h) => h.status === "testing") ?? [];
-  if (env.hasAnthropic() && pool.length > count) {
+  if ((await aiAvailable()) && pool.length > count) {
     progress("Escolhendo a dedo as finais e explicando cada uma…", 78);
     try {
       const res = await rerank({
@@ -713,7 +716,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       }
     : null;
   const batch = must(
-    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.mode, params: { ...req, note, stats, pattern } }).select("id").single(),
+    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.origin ?? req.mode, params: { ...req, note, stats, pattern } }).select("id").single(),
     "salvar lote",
   ) as { id: string };
   const trackRows = await getTrackRows(picks.map((p) => p.c.trackId));

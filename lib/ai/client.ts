@@ -4,6 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { aiAvailable, noteSpend } from "@/lib/ai/budget";
 import { db } from "@/lib/db/supabase";
 import { env } from "@/lib/env";
 
@@ -37,6 +38,7 @@ export function costUsd(modelId: string, u: Usage, batch = false): number {
 }
 
 export async function logUsage(purpose: string, userId: string | null, modelId: string, u: Usage, batch = false) {
+  noteSpend(costUsd(modelId, u, batch));
   try {
     await db()
       .from("llm_usage")
@@ -68,12 +70,14 @@ export async function structured<S extends z.ZodType>(opts: {
   maxTokens?: number;
 }): Promise<z.infer<S>> {
   const m = model();
+  if (!(await aiAvailable())) throw new AiError("Teto mensal de gasto com IA atingido: o site segue sem IA até o mês virar.");
+  // O Haiku não tem fallback do servidor (o parâmetro dá erro 400 nele).
+  const fallback = m.startsWith("claude-haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
   try {
     const res = await anthropic().beta.messages.parse({
       model: m,
       max_tokens: opts.maxTokens ?? 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...fallback,
       // System prompt fixo primeiro, com cache: chamadas seguidas pagam ~5% dele.
       system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: opts.user }],

@@ -12,6 +12,7 @@ const KIND_PT: Record<string, string> = {
   audio: "Áudio: energia, clima, dançabilidade",
   deezer: "BPM e data de lançamento",
   musicbrainz: "Ano do primeiro lançamento",
+  sound: "Ouvido: timbre, ritmo e tonalidade (pelas prévias)",
   ai: "Descrição pela IA (vocal, produção, contexto cultural)",
 };
 
@@ -206,6 +207,13 @@ export function Onboarding() {
               Ver meu DNA musical
             </Link>
           </div>
+          <p className="rise d4 mt-8 text-center text-sm text-white/55">
+            Tem o arquivo do histórico completo do Spotify?{" "}
+            <Link href="/configuracoes#historico" className="font-semibold text-lilac underline-offset-4 hover:underline">
+              Mande aqui
+            </Link>{" "}
+            e o modelo aprende com anos de música, não só com as últimas.
+          </p>
         </div>
       )}
 

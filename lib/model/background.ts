@@ -7,6 +7,7 @@
 // áudio, ou nenhuma com descrição da IA). Senão "ter áudio" ou "ter descrição" vira, sozinho,
 // sinal de "não é do seu gosto" e o modelo aprende pesos sem sentido.
 
+import { SOUND_DIM } from "@/lib/features/soundLabels";
 import { buildTrackVector, nicheScore, tempoValue } from "@/lib/features/trackVector";
 import { VOCAB } from "@/lib/features/vocabulary";
 import { CULTURAL_CONTEXTS, LANGUAGES, MOODS, PRODUCTIONS, USE_CONTEXTS, VOCAL_GENDERS, VOCAL_STYLES, type TrackCard } from "@/lib/types";
@@ -58,12 +59,13 @@ export function randomCard(rng: Rng, i: number): TrackCard {
       likely_ai_generated: 0,
       confidence: 0.5,
     },
+    sound: Array.from({ length: SOUND_DIM }, () => Math.max(0, Math.min(1, 0.5 + (rng() + rng() + rng() - 1.5) * 0.45))),
   };
 }
 
 /** Que fração das faixas tem cada tipo de dado (0 a 1). */
-export type Presence = { tags: number; audio: number; tempo: number; year: number; popularity: number; ai: number };
-export const FULL_PRESENCE: Presence = { tags: 1, audio: 1, tempo: 1, year: 1, popularity: 1, ai: 1 };
+export type Presence = { tags: number; audio: number; tempo: number; year: number; popularity: number; ai: number; sound: number };
+export const FULL_PRESENCE: Presence = { tags: 1, audio: 1, tempo: 1, year: 1, popularity: 1, ai: 1, sound: 1 };
 
 export function presenceOf(cards: TrackCard[]): Presence {
   if (!cards.length) return FULL_PRESENCE;
@@ -75,6 +77,7 @@ export function presenceOf(cards: TrackCard[]): Presence {
     year: frac((c) => !!c.releaseYear),
     popularity: frac((c) => nicheScore(c) != null),
     ai: frac((c) => !!c.ai),
+    sound: frac((c) => !!c.sound?.length),
   };
 }
 
@@ -99,6 +102,7 @@ export function backgroundVectors(n: number, presence: Presence = FULL_PRESENCE)
     if (!keep(presence.year)) card.releaseYear = null;
     if (!keep(presence.popularity)) card.listeners = null;
     if (!keep(presence.ai)) card.ai = null;
+    if (!keep(presence.sound)) card.sound = null;
     return buildTrackVector(card);
   });
 }
@@ -126,6 +130,8 @@ export function lookalikeVectors(members: TrackCard[], n: number, presence: Pres
         ? { ...m.audio, energy: jitter(m.audio.energy), valence: jitter(m.audio.valence), danceability: jitter(m.audio.danceability), acousticness: jitter(m.audio.acousticness) }
         : null,
       ai: r.ai && { ...r.ai, scene: m.ai?.scene ?? r.ai.scene, production: m.ai?.production ?? r.ai.production, energy: m.ai?.energy ?? r.ai.energy, acousticness: m.ai?.acousticness ?? r.ai.acousticness },
+      // O som também define o gênero: copia, com uma leve variação.
+      sound: m.sound?.length ? m.sound.map((x) => jitter(x) as number) : null,
     };
     if (!keep(presence.year)) card.releaseYear = null;
     if (!keep(presence.popularity)) card.listeners = null;
