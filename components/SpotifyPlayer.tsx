@@ -119,7 +119,16 @@ export function SpotifyPlayer({ current, onListen, onEnded }: { current: NowPlay
   return (
     <div className="w-full">
       <div ref={holder} className={current ? "" : "hidden"} />
-      {!current && <div className="h-[80px] flex items-center text-sm text-muted px-2">Toque ▶ numa recomendação para ouvir aqui. Quanto você ouve ajuda o site a aprender.</div>}
+      {!current && (
+        <div className="hidden h-[80px] items-center gap-3 px-2 text-sm text-white/60 md:flex">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/10" aria-hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M7 4.5v15l13-7.5z" />
+            </svg>
+          </span>
+          <span>Toque numa capa para ouvir aqui. Quanto você ouve ensina o site.</span>
+        </div>
+      )}
     </div>
   );
 }

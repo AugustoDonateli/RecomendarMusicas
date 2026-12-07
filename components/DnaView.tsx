@@ -1,55 +1,47 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { BarList, DivergingBars, type Share } from "@/components/Charts";
-import { getJson, sendJson } from "@/components/client";
+import { useEffect, useState, type ReactNode } from "react";
+import { BarList, DivergingBars } from "@/components/Charts";
+import { getJson, sendJson, type Me } from "@/components/client";
+import { DnaStory } from "@/components/dna/DnaStory";
+import type { DnaData, Dossier } from "@/components/dna/types";
+import { useBackdrop } from "@/components/fx/Backdrop";
+import { CountUp } from "@/components/story/Story";
 
-type Dossier = {
-  summary: string;
-  clusters: { id: string; name: string; description: string }[];
-  patterns: { title: string; evidence: string; coverage_pct: number; confidence: number }[];
-  hypotheses: { id: string; statement: string; evidence: string; confidence: number; status: "testing" | "confirmed" | "rejected"; probe: string }[];
-  avoid: string[];
-  createdAt: string;
-};
-type DnaData = {
-  dna: {
-    tracks: number;
-    enriched: number;
-    topTags: Share[];
-    scenes: Share[];
-    decades: Share[];
-    niche: { avg: number | null; buckets: Share[] };
-    audio: { energy: number | null; valence: number | null; danceability: number | null; acousticness: number | null };
-    bpmMedian: number | null;
-    languages: Share[];
-    vocals: Share[];
-    moods: Share[];
-    cultures: (Share & { years: number[] })[];
-    uses?: Share[];
-    topArtists: Share[];
-  };
-  clusters: { id: string; name: string; label: string; size: number; examples: { id: string; name: string; artist: string; image: string | null }[] }[];
-  weights: { positive: { label: string; weight: number }[]; negative: { label: string; weight: number }[] } | null;
-  learned: Record<string, { label: string; left: string; right: string; value: number; mode: string }>;
-  dossier: Dossier | null;
-  tests: { id: string; tested: number; positive: number; negative: number }[];
-  modelUpdates: number;
-};
-
-const STATUS_PT = { testing: "em teste", confirmed: "confirmada", rejected: "derrubada" } as const;
+const STATUS_PT = {
+  testing: "em teste",
+  confirmed: "confirmada",
+  rejected: "derrubada",
+} as const;
+const STORY_KEY = "rm-dna-story-visto";
 
 export function DnaView() {
   const [data, setData] = useState<DnaData | null>(null);
+  const [name, setName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [story, setStory] = useState(false);
 
   useEffect(() => {
     getJson<DnaData>("/api/dna")
-      .then(setData)
+      .then((d) => {
+        setData(d);
+        // Na primeira visita, a retrospectiva abre sozinha.
+        if (d.dna.tracks > 0 && !localStorage.getItem(STORY_KEY)) setStory(true);
+      })
       .catch((e) => setError(e.message));
+    getJson<Me>("/api/me")
+      .then((m) => setName(m.user.name))
+      .catch(() => {});
   }, []);
+
+  useBackdrop(story ? null : { mix: [0.5, 0, 0], seed: 12, energy: 0.38 });
+
+  const closeStory = () => {
+    localStorage.setItem(STORY_KEY, "1");
+    setStory(false);
+  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -63,204 +55,288 @@ export function DnaView() {
     }
   };
 
-  if (error) return <div className="py-10 text-div-neg">{error}</div>;
-  if (!data) return <div className="py-10 text-muted">Lendo seu DNA musical…</div>;
+  if (error)
+    return (
+      <div className="mx-auto max-w-6xl px-6 py-16">
+        <div role="alert" className="panel !border-coral/40 p-5 text-sm">
+          <strong className="text-coral">Não deu pra ler seu DNA:</strong> {error}
+        </div>
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="mx-auto grid min-h-[60vh] max-w-6xl place-items-center px-6">
+        <p className="kicker animate-pulse text-xl text-lilac">Lendo seu DNA musical…</p>
+      </div>
+    );
   const { dna, dossier } = data;
   const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 
   return (
-    <div className="py-10 space-y-8">
-      <header className="flex items-end justify-between gap-6 flex-wrap">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Seu DNA musical</h1>
-          <p className="text-muted mt-1">
-            {dna.tracks.toLocaleString("pt-BR")} músicas analisadas ({dna.enriched.toLocaleString("pt-BR")} com análise completa) · o modelo já aprendeu com {data.modelUpdates} sinais seus
-          </p>
-        </div>
-        <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
-          {refreshing ? "A IA está relendo seu gosto…" : "Atualizar dossiê"}
-        </button>
-      </header>
-
-      {dossier ? (
-        <section className="card p-6">
-          <p className="text-xl leading-relaxed">{dossier.summary}</p>
-          <p className="text-xs text-muted mt-3">Dossiê escrito pela IA em {new Date(dossier.createdAt).toLocaleString("pt-BR")}</p>
-        </section>
-      ) : (
-        <section className="card p-6 text-muted">O dossiê da IA ainda está sendo escrito (ou falta configurar a chave da Anthropic). Volte em alguns minutos.</section>
-      )}
-
-      {dossier && dossier.patterns.length > 0 && (
-        <section>
-          <h2 className="text-xl font-semibold mb-4">Padrões que encontramos</h2>
-          <div className="grid md:grid-cols-2 gap-4">
-            {dossier.patterns.map((p) => (
-              <div key={p.title} className="card p-5">
-                <div className="flex justify-between gap-4">
-                  <h3 className="font-semibold">{p.title}</h3>
-                  <span className="text-sm text-muted tabular-nums shrink-0">{Math.round(p.coverage_pct)}% das suas</span>
-                </div>
-                <p className="text-sm text-muted mt-2 leading-relaxed">{p.evidence}</p>
-                <div className="text-xs text-muted mt-3">confiança {Math.round(p.confidence * 100)}%</div>
-              </div>
-            ))}
+    <>
+      {story && <DnaStory data={data} name={name} onExit={closeStory} />}
+      <div className={`mx-auto w-full max-w-6xl px-6 pb-32 pt-6 ${story ? "invisible" : ""}`} inert={story}>
+        <header className="rise flex flex-wrap items-end justify-between gap-6">
+          <div>
+            <p className="kicker text-lg text-lilac">Quem você é, musicalmente</p>
+            <h1 className="display mt-2 text-[clamp(2.4rem,5.4vw,4.6rem)]">Seu DNA musical</h1>
           </div>
-        </section>
-      )}
+          <div className="flex flex-wrap gap-3">
+            <button className="btn btn-primary" onClick={() => setStory(true)}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                <path d="M7 4.5v15l13-7.5z" />
+              </svg>
+              Ver minha retrospectiva
+            </button>
+            <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
+              {refreshing ? "A IA está relendo seu gosto…" : "Atualizar dossiê"}
+            </button>
+          </div>
+        </header>
 
-      {data.clusters.length > 0 && (
-        <section>
-          <h2 className="text-xl font-semibold mb-4">Seus lados musicais</h2>
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data.clusters.map((c) => {
-              const desc = dossier?.clusters.find((x) => x.id === c.id)?.description;
-              return (
-                <div key={c.id} className="card p-5">
-                  <div className="flex justify-between items-baseline">
-                    <h3 className="font-semibold">{c.name}</h3>
-                    <span className="text-xs text-muted">{c.size} músicas</span>
+        <section className="rise d1 mt-10 grid grid-cols-2 gap-6 border-y border-white/20 py-7 md:grid-cols-4" aria-label="Resumo">
+          <Big value={dna.tracks} label="músicas analisadas" />
+          <Big value={dna.enriched} label="com análise completa" />
+          <Big value={data.modelUpdates} label="sinais aprendidos" />
+          <Big value={data.clusters.length} label={data.clusters.length === 1 ? "lado musical" : "lados musicais"} />
+        </section>
+
+        {dossier ? (
+          <section className="rise d2 mx-auto mt-16 max-w-4xl text-center">
+            <p className="kicker text-white/70">O que a IA percebeu</p>
+            <blockquote className="display mt-4 text-lilac text-[clamp(1.4rem,2.6vw,2.3rem)] !leading-[1.18]">“{dossier.summary}”</blockquote>
+            <p className="mt-4 text-xs font-semibold text-white/45">Dossiê escrito pela IA em {new Date(dossier.createdAt).toLocaleString("pt-BR")}</p>
+          </section>
+        ) : (
+          <section className="panel mt-12 p-6 text-white/70">O dossiê da IA ainda está sendo escrito (ou falta configurar a chave da Anthropic). Volte em alguns minutos.</section>
+        )}
+
+        {dossier && dossier.patterns.length > 0 && (
+          <Block title="Padrões que encontramos">
+            <ol>
+              {dossier.patterns.map((p, i) => (
+                <li key={p.title} className={`grid grid-cols-[1.5rem_1fr_auto] items-start gap-4 border-t border-white/70 py-5 md:gap-6 ${i === dossier.patterns.length - 1 ? "border-b" : ""}`}>
+                  <span className="pt-1 text-right text-lg font-bold">{i + 1}</span>
+                  <div className="min-w-0">
+                    <h3 className="display text-[clamp(1.25rem,2.2vw,1.9rem)]">{p.title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-white/70">{p.evidence}</p>
+                    <p className="mt-2 text-xs font-semibold text-white/45">confiança {Math.round(p.confidence * 100)}%</p>
                   </div>
-                  <p className="text-sm text-muted mt-1">{desc ?? c.label}</p>
-                  <ul className="mt-3 space-y-1.5">
-                    {c.examples.map((e) => (
-                      <li key={e.id} className="flex items-center gap-2 text-sm">
-                        {e.image ? <img src={e.image} alt="" className="w-7 h-7 rounded" /> : <span className="w-7 h-7 rounded bg-surface-2" />}
-                        <span className="truncate">
-                          {e.name} <span className="text-muted">· {e.artist}</span>
+                  <div className="text-right">
+                    <div className="display-num text-[clamp(1.8rem,3vw,2.6rem)] text-lilac">{Math.round(p.coverage_pct)}%</div>
+                    <div className="text-[11px] font-semibold text-white/50">das suas</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </Block>
+        )}
+
+        {data.clusters.length > 0 && (
+          <Block title="Seus lados musicais">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {data.clusters.map((c) => {
+                const desc = dossier?.clusters.find((x) => x.id === c.id)?.description;
+                const imgs = c.examples
+                  .map((e) => e.image)
+                  .filter((x): x is string => !!x)
+                  .slice(0, 4);
+                return (
+                  <div key={c.id} className="panel flex flex-col p-5">
+                    <div className="flex items-start gap-4">
+                      <div className="grid h-20 w-20 shrink-0 grid-cols-2 gap-0.5 overflow-hidden rounded-lg bg-surface-2">
+                        {imgs.map((src) => (
+                          <img key={src} src={src} alt="" className={`h-full w-full object-cover ${imgs.length === 1 ? "col-span-2 row-span-2" : ""}`} />
+                        ))}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="kicker text-xl leading-tight">{c.name}</h3>
+                        <span className="mt-1 block text-xs font-semibold text-white/50">{c.size} músicas</span>
+                      </div>
+                    </div>
+                    <p className="mt-4 text-sm text-white/70">{desc ?? c.label}</p>
+                    <ul className="mt-4 space-y-2">
+                      {c.examples.map((e) => (
+                        <li key={e.id} className="flex items-center gap-2.5 text-sm">
+                          {e.image ? <img src={e.image} alt="" className="h-7 w-7 rounded object-cover" /> : <span className="h-7 w-7 rounded bg-surface-2" />}
+                          <span className="truncate">
+                            <span className="font-semibold">{e.name}</span> <span className="text-white/50">· {e.artist}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <Link href={`/descobrir?lado=${c.id}`} className="btn btn-ghost mt-5 self-start !py-2 text-sm">
+                      Recomendar desse lado →
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </Block>
+        )}
+
+        {dossier && dossier.hypotheses.length > 0 && (
+          <Block title="Hipóteses sobre você" sub="O site testa cada hipótese colocando algumas faixas nas suas listas e vê como você reage.">
+            <ol>
+              {dossier.hypotheses.map((h, i) => {
+                const t = data.tests.find((x) => x.id === h.id);
+                return (
+                  <li key={h.id} className={`grid grid-cols-[1.5rem_1fr] gap-4 border-t border-white/25 py-4 md:gap-6 ${i === dossier.hypotheses.length - 1 ? "border-b" : ""}`}>
+                    <span className="pt-0.5 text-right font-bold text-white/70">{i + 1}</span>
+                    <div>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <h3 className="kicker text-[1.05rem]">{h.statement}</h3>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${h.status === "confirmed" ? "bg-lilac text-accent-ink" : h.status === "rejected" ? "bg-coral text-[#2a0f10]" : "border border-white/20 text-white/70"}`}
+                        >
+                          {h.status === "confirmed" ? "✓ " : h.status === "rejected" ? "✗ " : ""}
+                          {STATUS_PT[h.status]}
                         </span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Link href={`/descobrir?lado=${c.id}`} className="text-sm text-accent mt-3 inline-block">
-                    Recomendar desse lado →
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                      </div>
+                      <p className="mt-1.5 text-sm text-white/65">{h.evidence}</p>
+                      <p className="mt-2 text-xs font-semibold text-white/45">
+                        confiança {Math.round(h.confidence * 100)}%{t ? ` · testada em ${t.tested} faixas: ${t.positive} aprovadas, ${t.negative} rejeitadas` : " · ainda não testada"}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+            {dossier.avoid.length > 0 && <p className="mt-4 text-sm text-white/55">Evitamos: {dossier.avoid.join(" · ")}</p>}
+          </Block>
+        )}
 
-      {dossier && dossier.hypotheses.length > 0 && (
-        <section>
-          <h2 className="text-xl font-semibold mb-1">Hipóteses sobre você</h2>
-          <p className="text-sm text-muted mb-4">O site testa cada hipótese colocando algumas faixas nas suas listas e vê como você reage.</p>
-          <div className="space-y-3">
-            {dossier.hypotheses.map((h) => {
-              const t = data.tests.find((x) => x.id === h.id);
-              return (
-                <div key={h.id} className="card p-5">
-                  <div className="flex items-start justify-between gap-4">
-                    <h3 className="font-medium">{h.statement}</h3>
-                    <span className={`text-xs px-2 py-0.5 rounded-full shrink-0 ${h.status === "confirmed" ? "bg-series-1/20 text-foreground" : h.status === "rejected" ? "bg-div-neg/20 text-foreground" : "bg-surface-2 text-muted"}`}>
-                      {h.status === "confirmed" ? "✓ " : h.status === "rejected" ? "✗ " : "🧪 "}
-                      {STATUS_PT[h.status]}
-                    </span>
-                  </div>
-                  <p className="text-sm text-muted mt-2">{h.evidence}</p>
-                  <div className="text-xs text-muted mt-3">
-                    confiança {Math.round(h.confidence * 100)}%{t ? ` · testada em ${t.tested} faixas: ${t.positive} aprovadas, ${t.negative} rejeitadas` : " · ainda não testada"}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          {dossier.avoid.length > 0 && <p className="text-sm text-muted mt-4">Evitamos: {dossier.avoid.join(" · ")}</p>}
-        </section>
-      )}
+        {data.weights && (
+          <Block title="O que pesa pra você" sub="O que o seu modelo pessoal aprendeu (atualiza a cada sinal).">
+            <div className="panel p-6">
+              <DivergingBars positive={data.weights.positive} negative={data.weights.negative} />
+            </div>
+          </Block>
+        )}
 
-      {data.weights && (
-        <section className="card p-6">
-          <h2 className="text-xl font-semibold mb-1">O que pesa pra você</h2>
-          <p className="text-sm text-muted mb-5">O que o seu modelo pessoal aprendeu (atualiza a cada sinal).</p>
-          <DivergingBars positive={data.weights.positive} negative={data.weights.negative} />
-        </section>
-      )}
+        <Block title="Raio-x do seu gosto">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Panel title="Gêneros e tags">
+              <BarList data={dna.topTags} />
+            </Panel>
+            <Panel title="Décadas">
+              <BarList data={dna.decades} />
+            </Panel>
+            <Panel title="Nicho ↔ popular" sub={`Média: ${pct(dna.niche.avg)} nichado`}>
+              <BarList data={dna.niche.buckets} />
+            </Panel>
+            <Panel title="Som" sub={dna.bpmMedian ? `BPM mediano: ${Math.round(dna.bpmMedian)}` : undefined}>
+              <BarList
+                data={[
+                  {
+                    label: "energia",
+                    pct: Math.round((dna.audio.energy ?? 0) * 100),
+                  },
+                  {
+                    label: "positividade",
+                    pct: Math.round((dna.audio.valence ?? 0) * 100),
+                  },
+                  {
+                    label: "dançabilidade",
+                    pct: Math.round((dna.audio.danceability ?? 0) * 100),
+                  },
+                  {
+                    label: "acústico",
+                    pct: Math.round((dna.audio.acousticness ?? 0) * 100),
+                  },
+                ]}
+                max={100}
+              />
+            </Panel>
+            {dna.moods.length > 0 && (
+              <Panel title="Humores">
+                <BarList data={dna.moods} />
+              </Panel>
+            )}
+            {dna.vocals.length > 0 && (
+              <Panel title="Vocal">
+                <BarList data={dna.vocals} />
+              </Panel>
+            )}
+            {dna.languages.length > 0 && (
+              <Panel title="Idiomas">
+                <BarList data={dna.languages} />
+              </Panel>
+            )}
+            {(dna.uses?.length ?? 0) > 0 && (
+              <Panel title="Pra que você ouve">
+                <BarList data={dna.uses!} />
+              </Panel>
+            )}
+            {dna.cultures.length > 0 && (
+              <Panel title="Contexto cultural">
+                <BarList
+                  data={dna.cultures.map((c) => ({
+                    label: c.years.length ? `${c.label} (${c.years.join(", ")})` : c.label,
+                    pct: c.pct,
+                  }))}
+                />
+              </Panel>
+            )}
+            {dna.scenes.length > 0 && (
+              <Panel title="Cenas">
+                <BarList data={dna.scenes} />
+              </Panel>
+            )}
+            <Panel title="Artistas centrais">
+              <BarList data={dna.topArtists} />
+            </Panel>
+          </div>
+        </Block>
 
-      <section className="grid md:grid-cols-2 gap-4">
-        <div className="card p-6">
-          <h2 className="font-semibold mb-4">Gêneros e tags</h2>
-          <BarList data={dna.topTags} />
-        </div>
-        <div className="card p-6">
-          <h2 className="font-semibold mb-4">Décadas</h2>
-          <BarList data={dna.decades} />
-        </div>
-        <div className="card p-6">
-          <h2 className="font-semibold mb-1">Nicho ↔ popular</h2>
-          <p className="text-sm text-muted mb-4">Média: {pct(dna.niche.avg)} nichado</p>
-          <BarList data={dna.niche.buckets} />
-        </div>
-        <div className="card p-6">
-          <h2 className="font-semibold mb-4">Som</h2>
-          <BarList
-            data={[
-              { label: "energia", pct: Math.round((dna.audio.energy ?? 0) * 100) },
-              { label: "positividade", pct: Math.round((dna.audio.valence ?? 0) * 100) },
-              { label: "dançabilidade", pct: Math.round((dna.audio.danceability ?? 0) * 100) },
-              { label: "acústico", pct: Math.round((dna.audio.acousticness ?? 0) * 100) },
-            ]}
-            max={100}
-          />
-          {dna.bpmMedian && <p className="text-sm text-muted mt-4">BPM mediano: {Math.round(dna.bpmMedian)}</p>}
-        </div>
-        {dna.moods.length > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Humores</h2>
-            <BarList data={dna.moods} />
+        <Block title="Seu perfil, como o site entende hoje">
+          <div className="panel p-6">
+            <p className="mb-5 text-sm text-white/60">
+              Ajuste em{" "}
+              <Link href="/configuracoes" className="font-semibold text-lilac underline-offset-4 hover:underline">
+                Ajustes
+              </Link>
+              .
+            </p>
+            <BarList
+              data={Object.values(data.learned).map((l) => ({
+                label: `${l.label}${l.mode !== "auto" ? " (você)" : ""}`,
+                pct: Math.round(l.value * 100),
+              }))}
+              max={100}
+            />
           </div>
-        )}
-        {dna.vocals.length > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Vocal</h2>
-            <BarList data={dna.vocals} />
-          </div>
-        )}
-        {dna.languages.length > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Idiomas</h2>
-            <BarList data={dna.languages} />
-          </div>
-        )}
-        {(dna.uses?.length ?? 0) > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Pra que você ouve</h2>
-            <BarList data={dna.uses!} />
-          </div>
-        )}
-        {dna.cultures.length > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Contexto cultural</h2>
-            <BarList data={dna.cultures.map((c) => ({ label: c.years.length ? `${c.label} (${c.years.join(", ")})` : c.label, pct: c.pct }))} />
-          </div>
-        )}
-        {dna.scenes.length > 0 && (
-          <div className="card p-6">
-            <h2 className="font-semibold mb-4">Cenas</h2>
-            <BarList data={dna.scenes} />
-          </div>
-        )}
-        <div className="card p-6">
-          <h2 className="font-semibold mb-4">Artistas centrais</h2>
-          <BarList data={dna.topArtists} />
-        </div>
-      </section>
+        </Block>
+      </div>
+    </>
+  );
+}
 
-      <section className="card p-6">
-        <h2 className="font-semibold mb-1">Seu perfil, como o site entende hoje</h2>
-        <p className="text-sm text-muted mb-4">
-          Ajuste em{" "}
-          <Link href="/configuracoes" className="text-accent">
-            Configurações
-          </Link>
-          .
-        </p>
-        <BarList
-          data={Object.values(data.learned).map((l) => ({ label: `${l.label}${l.mode !== "auto" ? " (você)" : ""}`, pct: Math.round(l.value * 100) }))}
-          max={100}
-        />
-      </section>
+function Big({ value, label }: { value: number; label: string }) {
+  return (
+    <div>
+      <CountUp to={value} className="display-num block text-lilac text-[clamp(2.6rem,5vw,4.2rem)]" />
+      <span className="kicker mt-1 block text-[0.95rem] text-lilac">{label}</span>
+    </div>
+  );
+}
+
+function Block({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+  return (
+    <section className="mt-16">
+      <h2 className="kicker text-xl text-lilac md:text-2xl">{title}</h2>
+      {sub && <p className="mt-1 text-sm text-white/55">{sub}</p>}
+      <div className="mt-5">{children}</div>
+    </section>
+  );
+}
+
+function Panel({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+  return (
+    <div className="panel p-6">
+      <h2 className="kicker text-[1.05rem]">{title}</h2>
+      {sub && <p className="mt-1 text-sm text-white/55">{sub}</p>}
+      <div className="mt-4">{children}</div>
     </div>
   );
 }

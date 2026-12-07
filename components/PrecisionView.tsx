@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CalibrationChart, type Bucket } from "@/components/Charts";
 import { getJson } from "@/components/client";
+import { useBackdrop } from "@/components/fx/Backdrop";
 
 type Week = {
   week: string;
@@ -31,12 +32,10 @@ const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`
 /** Barrinha dentro da célula da tabela (uma medida por coluna). */
 function Cell({ v }: { v: number | null }) {
   return (
-    <td className="py-2.5 pr-4">
+    <td className="py-3 pr-4">
       <div className="flex items-center gap-2">
-        <span className="tabular-nums w-10 text-right">{pct(v)}</span>
-        <span className="h-[8px] w-20 rounded-r bg-[var(--grid)]/40 hidden sm:block">
-          {v != null && <span className="bar block !h-[8px] bg-series-1" style={{ width: `${Math.max(2, v * 100)}%` }} />}
-        </span>
+        <span className="w-10 text-right tabular-nums">{pct(v)}</span>
+        <span className="hidden h-[8px] w-20 rounded-r bg-white/[0.07] sm:block">{v != null && <span className="bar block !h-[8px] bg-series-1" style={{ width: `${Math.max(2, v * 100)}%` }} />}</span>
       </div>
     </td>
   );
@@ -46,21 +45,37 @@ export function PrecisionView() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    getJson<Data>("/api/precision").then(setData).catch((e) => setError(e.message));
+    getJson<Data>("/api/precision")
+      .then(setData)
+      .catch((e) => setError(e.message));
   }, []);
+  useBackdrop({ mix: [0, 0.55, 0], energy: 0.35, speed: 0.7 });
 
-  if (error) return <div className="py-10 text-div-neg">{error}</div>;
-  if (!data) return <div className="py-10 text-muted">Calculando…</div>;
+  if (error)
+    return (
+      <div className="mx-auto max-w-6xl px-6 py-16">
+        <div role="alert" className="panel !border-coral/40 p-5 text-sm">
+          <strong className="text-coral">Não deu pra calcular:</strong> {error}
+        </div>
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="mx-auto grid min-h-[60vh] max-w-6xl place-items-center px-6">
+        <p className="kicker animate-pulse text-xl text-lilac">Calculando…</p>
+      </div>
+    );
   const last = data.weeks[data.weeks.length - 1];
 
   return (
-    <div className="py-10 space-y-8">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight">Precisão</h1>
-        <p className="text-muted mt-1">Precisão medida, não prometida. É aqui que você vê o site ficando mais certeiro com o tempo.</p>
+    <div className="mx-auto w-full max-w-6xl px-6 pb-32 pt-6">
+      <header className="rise">
+        <p className="kicker text-lg text-lilac">Medida, não prometida</p>
+        <h1 className="display mt-2 text-[clamp(2.4rem,5.4vw,4.6rem)]">Precisão</h1>
+        <p className="mt-3 max-w-2xl text-white/70">É aqui que você vê o site ficando mais certeiro com o tempo.</p>
       </header>
 
-      <section className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="rise d1 mt-10 grid grid-cols-1 gap-x-8 gap-y-7 border-y border-white/20 py-8 sm:grid-cols-2 lg:grid-cols-4">
         <Tile label="ouvidas até o fim (esta semana)" value={pct(last?.completeRate ?? null)} />
         <Tile label="salvas ou curtidas no Spotify" value={pct(last?.saveRate ?? null)} />
         <Tile label="ouvidas depois, no Spotify" value={pct(last?.laterRate ?? null)} />
@@ -70,69 +85,73 @@ export function PrecisionView() {
         />
       </section>
 
-      <section className="card p-6">
-        <h2 className="text-xl font-semibold mb-1">Semana a semana</h2>
-        <p className="text-sm text-muted mb-4">
+      <section className="mt-16">
+        <h2 className="kicker text-xl text-lilac md:text-2xl">Semana a semana</h2>
+        <p className="mt-1 text-sm text-white/55">
           {data.totals.recommendations} recomendações e {data.totals.signals} sinais nas últimas 12 semanas.
         </p>
-        {data.weeks.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-muted text-left">
-                <tr>
-                  <th className="font-normal py-2 pr-4">Semana de</th>
-                  <th className="font-normal py-2 pr-4">Recomendadas</th>
-                  <th className="font-normal py-2 pr-4">Tocadas</th>
-                  <th className="font-normal py-2 pr-4">Até o fim*</th>
-                  <th className="font-normal py-2 pr-4">Puladas*</th>
-                  <th className="font-normal py-2 pr-4">Salvas/curtidas</th>
-                  <th className="font-normal py-2 pr-4">Ouvidas depois</th>
-                  <th className="font-normal py-2 pr-4">👍 / 👎</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data.weeks.map((w) => (
-                  <tr key={w.week}>
-                    <td className="py-2.5 pr-4 tabular-nums">{new Date(w.week + "T12:00:00Z").toLocaleDateString("pt-BR")}</td>
-                    <td className="py-2.5 pr-4 tabular-nums">{w.total}</td>
-                    <td className="py-2.5 pr-4 tabular-nums">{w.played}</td>
-                    <Cell v={w.completeRate} />
-                    <Cell v={w.skipRate} />
-                    <Cell v={w.saveRate} />
-                    <Cell v={w.laterRate} />
-                    <td className="py-2.5 pr-4 tabular-nums">
-                      {w.thumbsUp} / {w.thumbsDown}
-                    </td>
+        <div className="panel mt-5 p-6">
+          {data.weeks.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-[11px] uppercase tracking-[0.12em] text-white/50">
+                  <tr>
+                    <th className="py-2 pr-4 font-bold">Semana de</th>
+                    <th className="py-2 pr-4 font-bold">Recomendadas</th>
+                    <th className="py-2 pr-4 font-bold">Tocadas</th>
+                    <th className="py-2 pr-4 font-bold">Até o fim*</th>
+                    <th className="py-2 pr-4 font-bold">Puladas*</th>
+                    <th className="py-2 pr-4 font-bold">Salvas/curtidas</th>
+                    <th className="py-2 pr-4 font-bold">Ouvidas depois</th>
+                    <th className="py-2 pr-4 font-bold">Gostei / Não</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="text-xs text-muted mt-3">* entre as que você tocou aqui no site.</p>
-          </div>
-        ) : (
-          <p className="text-sm text-muted">Gere e ouça algumas listas para começar a medir.</p>
-        )}
+                </thead>
+                <tbody>
+                  {data.weeks.map((w) => (
+                    <tr key={w.week} className="border-t border-white/15">
+                      <td className="py-3 pr-4 font-semibold tabular-nums">{new Date(w.week + "T12:00:00Z").toLocaleDateString("pt-BR")}</td>
+                      <td className="py-3 pr-4 tabular-nums">{w.total}</td>
+                      <td className="py-3 pr-4 tabular-nums">{w.played}</td>
+                      <Cell v={w.completeRate} />
+                      <Cell v={w.skipRate} />
+                      <Cell v={w.saveRate} />
+                      <Cell v={w.laterRate} />
+                      <td className="py-3 pr-4 tabular-nums">
+                        {w.thumbsUp} / {w.thumbsDown}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-3 text-xs text-white/45">* entre as que você tocou aqui no site.</p>
+            </div>
+          ) : (
+            <p className="text-sm text-white/60">Gere e ouça algumas listas para começar a medir.</p>
+          )}
+        </div>
       </section>
 
-      <section className="card p-6">
-        <h2 className="text-xl font-semibold mb-1">O % previsto bate com a realidade?</h2>
-        <p className="text-sm text-muted mb-5">
-          Para cada faixa de previsão, comparamos o % médio que o site disse com a fração que você curtiu de verdade (ouviu até o fim, salvou, ouviu depois ou deu 👍). As próximas listas são corrigidas
-          com isso.
+      <section className="mt-16">
+        <h2 className="kicker text-xl text-lilac md:text-2xl">O % previsto bate com a realidade?</h2>
+        <p className="mt-1 max-w-3xl text-sm text-white/55">
+          Para cada faixa de previsão, comparamos o % médio que o site disse com a fração que você curtiu de verdade (ouviu até o fim, salvou, ouviu depois ou deu “gostei”). As próximas listas são
+          corrigidas com isso.
         </p>
-        <CalibrationChart buckets={data.calibration} />
+        <div className="panel mt-5 p-6">
+          <CalibrationChart buckets={data.calibration} />
+        </div>
       </section>
 
-      <p className="text-xs text-muted">Custo da IA nos últimos 30 dias: US$ {data.aiCost30d.toFixed(2)}</p>
+      <p className="mt-10 text-xs font-semibold text-white/40">Custo da IA nos últimos 30 dias: US$ {data.aiCost30d.toFixed(2)}</p>
     </div>
   );
 }
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
-    <div className="card p-5">
-      <div className="text-3xl font-bold tabular-nums">{value}</div>
-      <div className="text-sm text-muted mt-1 leading-snug">{label}</div>
+    <div>
+      <div className="display-num text-[clamp(2.8rem,5vw,4.2rem)] text-lilac">{value}</div>
+      <div className="kicker mt-2 text-[0.95rem] leading-snug text-lilac">{label}</div>
     </div>
   );
 }

@@ -13,8 +13,8 @@ export function BarList({ data, max, format = (v) => `${v}%` }: { data: Share[];
     <ul className="space-y-2.5">
       {data.map((d) => (
         <li key={d.label} className="grid grid-cols-[minmax(0,12rem)_1fr_3.25rem] items-center gap-3 text-sm" title={`${d.label}: ${format(d.pct)}`}>
-          <span className="truncate">{d.label}</span>
-          <span className="h-[10px] rounded-r bg-[var(--grid)]/40">
+          <span className="truncate font-semibold text-white/90">{d.label}</span>
+          <span className="h-[10px] rounded-r bg-white/[0.06]">
             <span className="bar block bg-series-1" style={{ width: `${Math.max(1.5, (100 * d.pct) / m)}%` }} />
           </span>
           <span className="text-right tabular-nums text-muted">{format(d.pct)}</span>

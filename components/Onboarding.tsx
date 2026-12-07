@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, streamNdjson, type Me } from "@/components/client";
+import { useBackdrop } from "@/components/fx/Backdrop";
+import { CountUp, RankList } from "@/components/story/Story";
 
 const KIND_PT: Record<string, string> = {
   lastfm_track: "Tags e popularidade (Last.fm)",
@@ -98,11 +100,31 @@ export function Onboarding() {
   }, [runImport]);
 
   const kinds = Object.keys(KIND_PT);
+  const pcts = kinds.map((k) => {
+    const max = maxRef.current[k] ?? 0;
+    const left = pending[k] ?? 0;
+    return max ? Math.round(100 * (1 - left / max)) : 100;
+  });
+  const overall = pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : 0;
+  const analyzing = phase === "analyzing" || phase === "modeling" || phase === "ready";
+
+  useBackdrop(
+    phase === "importing" || phase === "analyzing"
+      ? { mix: [0, 1, 0], energy: 0.75 }
+      : phase === "modeling"
+        ? { mix: [0, 0, 0], warp: 1, wash: 0.4, energy: 0.8, speed: 1.4 }
+        : phase === "ready"
+          ? { mix: [0.6, 0.5, 0], seed: 9, energy: 0.85 }
+          : phase === "error"
+            ? { mix: [0.5, 0, 0], seed: 10, energy: 0.35 }
+            : { mix: [0.7, 0, 0], seed: 11, energy: 0.55 },
+  );
 
   return (
-    <div className="py-12 max-w-3xl">
-      <h1 className="text-3xl font-bold tracking-tight">{phase === "ready" ? "Pronto para recomendar." : "Lendo seu gosto musical"}</h1>
-      <p className="text-muted mt-2">
+    <div className="mx-auto flex min-h-[calc(100svh-5rem)] w-full max-w-3xl flex-col items-center justify-center px-6 pb-28 pt-6 text-center">
+      <p className="kicker rise text-white/70">{phase === "ready" ? "Tudo certo" : "Um minutinho"}</p>
+      <h1 className="display rise d1 mt-2 text-lilac text-[clamp(2.3rem,5.6vw,4.6rem)]">{phase === "ready" ? "Pronto para recomendar." : "Lendo seu gosto musical"}</h1>
+      <p className="kicker rise d2 mx-auto mt-4 max-w-xl text-[1.05rem] leading-snug text-white/90">
         {phase === "idle" && me?.user.importedAt && "Sua biblioteca já foi importada. Você pode atualizar com o que ouviu desde então."}
         {phase === "importing" && "Lendo suas mais ouvidas, curtidas e playlists no Spotify…"}
         {phase === "analyzing" && "Analisando cada música: tags, áudio, época, popularidade e o olhar da IA. Na primeira vez leva alguns minutos."}
@@ -111,7 +133,7 @@ export function Onboarding() {
       </p>
 
       {phase === "idle" && me?.user.importedAt && (
-        <div className="mt-8 flex gap-3">
+        <div className="rise d3 mt-10 flex flex-wrap justify-center gap-3">
           <button className="btn btn-primary" onClick={runImport}>
             Atualizar biblioteca
           </button>
@@ -124,64 +146,63 @@ export function Onboarding() {
         </div>
       )}
 
-      {summary && (
-        <div className="mt-8 grid grid-cols-2 gap-4">
-          <Stat label="músicas na sua biblioteca" value={summary.tracks} />
-          <Stat label="playlists suas" value={summary.playlists} />
-        </div>
-      )}
-
       {phase === "importing" && (
-        <ul className="mt-8 space-y-1 text-sm text-muted font-mono">
+        <ul className="mt-10 w-full max-w-lg space-y-1.5 text-sm" aria-live="polite">
           {log.map((l, i) => (
-            <li key={i} className={i === log.length - 1 ? "text-foreground" : ""}>
-              {i === log.length - 1 ? "› " : "  "}
+            <li key={`${i}-${l}`} className={`fade-in truncate ${i === log.length - 1 ? "font-semibold text-white" : "text-white/35"}`}>
               {l}
             </li>
           ))}
         </ul>
       )}
 
-      {(phase === "analyzing" || phase === "modeling" || phase === "ready") && Object.keys(pending).length > 0 && (
-        <div className="card p-6 mt-8 space-y-4">
-          {kinds.map((k) => {
-            const max = maxRef.current[k] ?? 0;
-            const left = pending[k] ?? 0;
-            const pct = max ? Math.round(100 * (1 - left / max)) : 100;
-            return (
-              <div key={k}>
-                <div className="flex justify-between text-sm mb-1.5">
-                  <span>{KIND_PT[k]}</span>
-                  <span className="text-muted tabular-nums">{left ? `faltam ${left}` : "✓"}</span>
-                </div>
-                <div className="h-2 rounded-full bg-surface-2 overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={KIND_PT[k]}>
-                  <div className="h-full bg-accent transition-all duration-700" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
+      {summary && (
+        <div className="rise mt-12 grid w-full max-w-xl grid-cols-2 gap-6">
+          <Stat label="músicas na sua biblioteca" value={summary.tracks} />
+          <Stat label="playlists suas" value={summary.playlists} />
+        </div>
+      )}
+
+      {analyzing && Object.keys(pending).length > 0 && (
+        <div className="rise mt-12 w-full max-w-xl text-left">
+          <div className="mb-4 flex items-end justify-between">
+            <span className="kicker text-lilac text-lg">Análise de cada música</span>
+            <span className="display-num text-4xl text-lilac">{overall}%</span>
+          </div>
+          <ol>
+            {kinds.map((k, i) => {
+              const left = pending[k] ?? 0;
+              const pct = pcts[i];
+              return (
+                <li key={k} className={`border-t border-white/25 py-3 ${i === kinds.length - 1 ? "border-b" : ""}`}>
+                  <div className="flex items-center gap-4 text-sm">
+                    <span className="w-4 text-right font-bold text-white/60">{i + 1}</span>
+                    <span className="flex-1 font-semibold">{KIND_PT[k]}</span>
+                    <span className="tabular-nums text-white/60">{left ? `faltam ${left}` : "✓"}</span>
+                  </div>
+                  <div className="ml-8 mt-2 h-[3px] overflow-hidden rounded-full bg-white/15" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={KIND_PT[k]}>
+                    <div className="h-full rounded-full bg-white transition-all duration-700" style={{ width: `${pct}%` }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       )}
 
       {phase === "ready" && (
-        <div className="mt-8">
+        <div className="mt-12 w-full max-w-xl">
           {clusters.length > 0 && (
-            <>
-              <h2 className="font-semibold mb-3">Encontramos {clusters.length} lados no seu gosto</h2>
-              <div className="flex flex-wrap gap-2 mb-8">
-                {clusters.map((c) => (
-                  <span key={c.id} className="chip">
-                    {c.name} <span className="text-muted">· {c.size}</span>
-                  </span>
-                ))}
-              </div>
-            </>
+            <div className="rise d2 mb-10 text-left">
+              <h2 className="kicker mb-4 text-center text-lilac text-lg">Encontramos {clusters.length} lados no seu gosto</h2>
+              <RankList items={clusters.map((c) => ({ title: c.name, sub: `${c.size} músicas` }))} />
+            </div>
           )}
-          <div className="flex gap-3">
-            <Link href="/descobrir" className="btn btn-primary">
+          <div className="rise d3 flex flex-wrap justify-center gap-3">
+            <Link href="/descobrir" className="btn btn-primary !px-8 !py-4 !text-base">
               Ver recomendações
             </Link>
-            <Link href="/dna" className="btn btn-ghost">
+            <Link href="/dna" className="btn btn-ghost !px-7 !py-4 !text-base">
               Ver meu DNA musical
             </Link>
           </div>
@@ -189,10 +210,10 @@ export function Onboarding() {
       )}
 
       {error && (
-        <div role="alert" className="card border-div-neg/50 p-4 mt-8 text-sm">
-          <strong className="text-div-neg">Algo deu errado:</strong> {error}
-          <div className="mt-3">
-            <button className="btn btn-ghost !py-1.5" onClick={() => (me?.user.importedAt || summary ? analyze() : runImport())}>
+        <div role="alert" className="panel mt-10 w-full max-w-xl !border-coral/40 p-5 text-left text-sm">
+          <strong className="text-coral">Algo deu errado:</strong> {error}
+          <div className="mt-4">
+            <button className="btn btn-ghost !py-2" onClick={() => (me?.user.importedAt || summary ? analyze() : runImport())}>
               Tentar de novo
             </button>
           </div>
@@ -204,9 +225,9 @@ export function Onboarding() {
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="card p-5">
-      <div className="text-3xl font-bold tabular-nums">{value.toLocaleString("pt-BR")}</div>
-      <div className="text-sm text-muted mt-1">{label}</div>
+    <div>
+      <CountUp to={value} className="display-num block text-lilac text-[clamp(3.4rem,8vw,5.6rem)]" />
+      <div className="kicker mt-1 text-lilac text-[1rem]">{label}</div>
     </div>
   );
 }
