@@ -125,9 +125,10 @@ export function TradingCard({
 }
 
 /** O pacote de cartas laminado (fechado). */
-export function CardPack({ lines, edge, foot, className = "" }: { lines: string[]; edge: string; foot: [string, string]; className?: string }) {
-  return (
-    <div className={`foil sheen @container relative flex aspect-[5/7] w-full overflow-hidden rounded-[14px] shadow-[0_50px_100px_-30px_#000,inset_0_0_0_1px_#ffffff80] ${className}`}>
+/** Pacote de cartas. open = o topo rasga e sai voando, e uma carta sobe de dentro. */
+export function CardPack({ lines, edge, foot, open = false, className = "" }: { lines: string[]; edge: string; foot: [string, string]; open?: boolean; className?: string }) {
+  const face = (
+    <div className="foil sheen @container relative flex aspect-[5/7] w-full overflow-hidden rounded-[14px] shadow-[0_50px_100px_-30px_#000,inset_0_0_0_1px_#ffffff80]">
       {/* serrilhado do topo e de baixo */}
       <div className="absolute inset-x-0 top-0 h-3 bg-[repeating-linear-gradient(90deg,#00000026_0_6px,transparent_6px_12px)]" aria-hidden />
       <div className="absolute inset-x-0 bottom-0 h-3 bg-[repeating-linear-gradient(90deg,#00000026_0_6px,transparent_6px_12px)]" aria-hidden />
@@ -144,6 +145,42 @@ export function CardPack({ lines, edge, foot, className = "" }: { lines: string[
       </div>
       <div className="flex w-[17%] shrink-0 items-center justify-center pr-[3%] text-[#0c0c0c]">
         <span className="vertical kicker whitespace-nowrap text-[6.4cqw] uppercase">{edge}</span>
+      </div>
+    </div>
+  );
+  return (
+    <div className={`relative ${open ? "pack-shift" : ""} ${className}`}>
+      {/* a carta, guardada atrás do corpo do pacote até ele abrir */}
+      <div className={`absolute inset-x-[9%] bottom-[5%] top-[16%] ${open ? "card-out" : "invisible"}`} aria-hidden>
+        <div className="holo h-full w-full rounded-[10px] p-[5%] shadow-[0_24px_60px_-12px_#000]">
+          <div className="flex h-full w-full items-start justify-center rounded-[7px] bg-[#151515] pt-[14%]">
+            <span className="display-num text-[clamp(1.6rem,5vw,2.6rem)] text-white">#1</span>
+          </div>
+        </div>
+      </div>
+      <div
+        className="relative"
+        style={
+          open
+            ? {
+                clipPath:
+                  "polygon(-40% 13%,0% 12%,5% 14.5%,10% 12%,15% 14.5%,20% 12%,25% 14.5%,30% 12%,35% 14.5%,40% 12%,45% 14.5%,50% 12%,55% 14.5%,60% 12%,65% 14.5%,70% 12%,75% 14.5%,80% 12%,85% 14.5%,90% 12%,95% 14.5%,100% 12%,140% 13%,140% 140%,-40% 140%)",
+              }
+            : undefined
+        }
+      >
+        {face}
+      </div>
+      {/* a tira de cima, que rasga */}
+      <div
+        className={`absolute inset-0 ${open ? "tear-off" : "invisible"}`}
+        style={{
+          clipPath:
+            "polygon(-40% -40%,140% -40%,140% 13%,100% 12%,95% 14.5%,90% 12%,85% 14.5%,80% 12%,75% 14.5%,70% 12%,65% 14.5%,60% 12%,55% 14.5%,50% 12%,45% 14.5%,40% 12%,35% 14.5%,30% 12%,25% 14.5%,20% 12%,15% 14.5%,10% 12%,5% 14.5%,0% 12%,-40% 13%)",
+        }}
+        aria-hidden
+      >
+        {face}
       </div>
     </div>
   );

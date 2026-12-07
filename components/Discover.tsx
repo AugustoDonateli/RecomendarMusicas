@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { beaconEvents, getJson, sendJson, streamNdjson, type Me } from "@/components/client";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { HoloDefs, HoloShape, TradingCard, type HoloKind } from "@/components/fx/Objects";
@@ -446,18 +446,18 @@ export function Discover() {
             <li
               key={it.recommendationId}
               data-rec={it.recommendationId}
-              className={`rise group/row relative flex items-start gap-3 border-t py-4 transition-opacity md:gap-5 md:py-5 ${i === items.length - 1 ? "border-b" : ""} ${isPlaying ? "border-white" : "border-white/20"} ${dim ? "opacity-40" : ""}`}
-              style={{ animationDelay: `${Math.min(i, 12) * 0.04}s` }}
+              className={`rise rec-row group/row relative items-start border-t py-4 md:py-5 [&>*]:transition-opacity [&>*]:duration-300 ${i === items.length - 1 ? "border-b" : ""} ${isPlaying ? "border-white" : "border-white/20"} ${dim ? "[&>*]:opacity-40" : ""}`}
+              style={{ "--i": Math.min(i, 12), "--step": "0.045s" } as CSSProperties}
             >
               <input
                 type="checkbox"
-                className="mt-[22px] h-4 w-4 shrink-0"
+                className="mt-[22px] h-4 w-4 shrink-0 [grid-area:check]"
                 checked={selected.has(it.recommendationId)}
                 onChange={(e) => setSelected((s) => (e.target.checked ? new Set([...s, it.recommendationId]) : new Set([...s].filter((x) => x !== it.recommendationId))))}
                 aria-label={`Incluir ${it.name} na playlist`}
               />
-              <span className="mt-5 hidden w-6 shrink-0 text-right text-lg font-bold tabular-nums text-white/85 sm:block">{i + 1}</span>
-              <button className="group relative shrink-0" onClick={() => play(it)} aria-label={`Tocar ${it.name}`}>
+              <span className="mt-5 hidden w-6 shrink-0 text-right text-lg font-bold tabular-nums text-white/85 [grid-area:num] md:block">{i + 1}</span>
+              <button className="group relative shrink-0 [grid-area:cover]" onClick={() => play(it)} aria-label={`Tocar ${it.name}`}>
                 {it.albumImageUrl ? (
                   <img src={it.albumImageUrl} alt="" className="h-16 w-16 rounded-md object-cover shadow-lg md:h-[72px] md:w-[72px]" />
                 ) : (
@@ -477,12 +477,15 @@ export function Discover() {
                   )}
                 </span>
               </button>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 [grid-area:text]">
                 <div className="kicker truncate text-[clamp(1.05rem,1.6vw,1.4rem)] leading-tight">{it.name}</div>
                 <div className="mt-0.5 truncate text-sm font-semibold text-white/60">
                   {it.artists.join(", ")}
                   {it.releaseYear ? ` · ${it.releaseYear}` : ""}
                 </div>
+              </div>
+              {/* o porquê: no celular, ocupa também o espaço embaixo da porcentagem */}
+              <div className="min-w-0 [grid-area:more]">
                 <p className="mt-2 text-sm leading-relaxed text-white/80">{it.reason}</p>
                 {(it.clusterName || it.hypothesis || f.known) && (
                   <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
@@ -496,31 +499,30 @@ export function Discover() {
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-3">
-                <div className="text-right" title="Chance estimada de você curtir">
-                  <div className="display-num text-[clamp(1.9rem,3vw,2.6rem)] text-lilac">{it.predictedPct}%</div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    className={`icon-btn !h-9 !w-9 ${f.thumb === 1 ? "!border-lilac !bg-lilac !text-accent-ink" : ""}`}
-                    onClick={() => thumb(it, 1)}
-                    aria-label="Gostei"
-                    aria-pressed={f.thumb === 1}
-                  >
-                    <Thumb />
-                  </button>
-                  <button
-                    className={`icon-btn !h-9 !w-9 ${f.thumb === -1 ? "!border-coral !bg-coral !text-[#2a0f10]" : ""}`}
-                    onClick={() => thumb(it, -1)}
-                    aria-label="Não gostei"
-                    aria-pressed={f.thumb === -1}
-                  >
-                    <Thumb down />
-                  </button>
-                  <button className="chip !px-3 !py-1.5 !text-xs" onClick={() => known(it)} disabled={f.known}>
-                    Já conheço
-                  </button>
-                </div>
+              <div className="pl-1 text-right [grid-area:pct]" title="Chance estimada de você curtir">
+                <div className="display-num text-[clamp(1.7rem,3vw,2.6rem)] text-lilac">{it.predictedPct}%</div>
+              </div>
+              {/* no celular, embaixo do texto; no computador, embaixo da porcentagem */}
+              <div className="mt-3 flex items-center gap-1.5 [grid-area:act] md:justify-end">
+                <button
+                  className={`icon-btn !h-9 !w-9 ${f.thumb === 1 ? "!border-lilac !bg-lilac !text-accent-ink" : ""}`}
+                  onClick={() => thumb(it, 1)}
+                  aria-label="Gostei"
+                  aria-pressed={f.thumb === 1}
+                >
+                  <Thumb />
+                </button>
+                <button
+                  className={`icon-btn !h-9 !w-9 ${f.thumb === -1 ? "!border-coral !bg-coral !text-[#2a0f10]" : ""}`}
+                  onClick={() => thumb(it, -1)}
+                  aria-label="Não gostei"
+                  aria-pressed={f.thumb === -1}
+                >
+                  <Thumb down />
+                </button>
+                <button className="chip !px-3 !py-1.5 !text-xs" onClick={() => known(it)} disabled={f.known}>
+                  Já conheço
+                </button>
               </div>
             </li>
           );
@@ -534,8 +536,10 @@ export function Discover() {
         </div>
       )}
 
-      <div className={`fixed inset-x-0 bottom-0 z-40 px-3 pb-3 md:block md:px-6 md:pb-5 ${!current && !items.length ? "hidden" : ""}`}>
-        <div className="panel mx-auto flex max-w-6xl flex-wrap items-center gap-3 !rounded-[22px] !bg-[#141414e6] p-2.5 shadow-[0_20px_60px_-10px_#000] md:flex-nowrap md:gap-4 md:p-3">
+      <div className={`bar-in fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:block md:px-6 md:pb-6 ${!current && !items.length ? "hidden" : ""}`}>
+        {/* esmaece o conteúdo que passa por trás da barra */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[150%] bg-gradient-to-t from-[#111] via-[#111111d0] to-transparent" aria-hidden />
+        <div className="panel mx-auto flex max-w-6xl flex-wrap items-center gap-3 !rounded-[22px] !border-white/15 !bg-[#161616] p-2.5 shadow-[0_20px_60px_-10px_#000] md:flex-nowrap md:gap-4 md:p-3">
           <div className={`min-w-0 flex-1 basis-full md:block md:basis-auto ${current ? "" : "hidden"}`}>
             <SpotifyPlayer current={current} onListen={onListen} onEnded={playNext} />
           </div>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CalibrationChart, type Bucket } from "@/components/Charts";
 import { getJson } from "@/components/client";
 import { useBackdrop } from "@/components/fx/Backdrop";
+import { CountUp } from "@/components/story/Story";
 
 type Week = {
   week: string;
@@ -75,13 +76,13 @@ export function PrecisionView() {
         <p className="mt-3 max-w-2xl text-white/70">É aqui que você vê o site ficando mais certeiro com o tempo.</p>
       </header>
 
-      <section className="rise d1 mt-10 grid grid-cols-1 gap-x-8 gap-y-7 border-y border-white/20 py-8 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile label="ouvidas até o fim (esta semana)" value={pct(last?.completeRate ?? null)} />
-        <Tile label="salvas ou curtidas no Spotify" value={pct(last?.saveRate ?? null)} />
-        <Tile label="ouvidas depois, no Spotify" value={pct(last?.laterRate ?? null)} />
+      <section className="rise d1 mt-10 grid grid-cols-2 gap-x-6 gap-y-8 border-y border-white/20 py-8 md:gap-x-8 lg:grid-cols-4">
+        <Tile label="ouvidas até o fim (esta semana)" value={last?.completeRate ?? null} />
+        <Tile label="salvas ou curtidas no Spotify" value={last?.saveRate ?? null} />
+        <Tile label="ouvidas depois, no Spotify" value={last?.laterRate ?? null} />
         <Tile
           label={data.offline ? `achou suas favoritas escondidas no top ${data.offline.k} (o acaso acharia ${pct(data.offline.chance)})` : "teste offline: precisa de 30+ músicas analisadas"}
-          value={pct(data.offline?.hitRate ?? null)}
+          value={data.offline?.hitRate ?? null}
         />
       </section>
 
@@ -92,37 +93,49 @@ export function PrecisionView() {
         </p>
         <div className="panel mt-5 p-6">
           {data.weeks.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-left text-[11px] uppercase tracking-[0.12em] text-white/50">
-                  <tr>
-                    <th className="py-2 pr-4 font-bold">Semana de</th>
-                    <th className="py-2 pr-4 font-bold">Recomendadas</th>
-                    <th className="py-2 pr-4 font-bold">Tocadas</th>
-                    <th className="py-2 pr-4 font-bold">Até o fim*</th>
-                    <th className="py-2 pr-4 font-bold">Puladas*</th>
-                    <th className="py-2 pr-4 font-bold">Salvas/curtidas</th>
-                    <th className="py-2 pr-4 font-bold">Ouvidas depois</th>
-                    <th className="py-2 pr-4 font-bold">Gostei / Não</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.weeks.map((w) => (
-                    <tr key={w.week} className="border-t border-white/15">
-                      <td className="py-3 pr-4 font-semibold tabular-nums">{new Date(w.week + "T12:00:00Z").toLocaleDateString("pt-BR")}</td>
-                      <td className="py-3 pr-4 tabular-nums">{w.total}</td>
-                      <td className="py-3 pr-4 tabular-nums">{w.played}</td>
-                      <Cell v={w.completeRate} />
-                      <Cell v={w.skipRate} />
-                      <Cell v={w.saveRate} />
-                      <Cell v={w.laterRate} />
-                      <td className="py-3 pr-4 tabular-nums">
-                        {w.thumbsUp} / {w.thumbsDown}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div>
+              {/* no celular a tabela rola de lado: a borda esmaecida e o aviso mostram que tem mais */}
+              <p className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-white/55 md:hidden">
+                Deslize pro lado pra ver todas as colunas
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </p>
+              <div className="relative -mx-6 md:mx-0">
+                <div className="overflow-x-auto px-6 md:px-0 [scrollbar-width:thin]">
+                  <table className="w-full min-w-[720px] text-sm">
+                    <thead className="text-left text-[11px] uppercase tracking-[0.12em] text-white/50">
+                      <tr>
+                        <th className="py-2 pr-4 font-bold">Semana de</th>
+                        <th className="py-2 pr-4 font-bold">Recomendadas</th>
+                        <th className="py-2 pr-4 font-bold">Tocadas</th>
+                        <th className="py-2 pr-4 font-bold">Até o fim*</th>
+                        <th className="py-2 pr-4 font-bold">Puladas*</th>
+                        <th className="py-2 pr-4 font-bold">Salvas/curtidas</th>
+                        <th className="py-2 pr-4 font-bold">Ouvidas depois</th>
+                        <th className="py-2 pr-4 font-bold">Gostei / Não</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.weeks.map((w) => (
+                        <tr key={w.week} className="border-t border-white/15">
+                          <td className="py-3 pr-4 font-semibold tabular-nums">{new Date(w.week + "T12:00:00Z").toLocaleDateString("pt-BR")}</td>
+                          <td className="py-3 pr-4 tabular-nums">{w.total}</td>
+                          <td className="py-3 pr-4 tabular-nums">{w.played}</td>
+                          <Cell v={w.completeRate} />
+                          <Cell v={w.skipRate} />
+                          <Cell v={w.saveRate} />
+                          <Cell v={w.laterRate} />
+                          <td className="py-3 pr-4 tabular-nums">
+                            {w.thumbsUp} / {w.thumbsDown}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#1f1f1f] to-transparent md:hidden" aria-hidden />
+              </div>
               <p className="mt-3 text-xs text-white/45">* entre as que você tocou aqui no site.</p>
             </div>
           ) : (
@@ -147,11 +160,11 @@ export function PrecisionView() {
   );
 }
 
-function Tile({ label, value }: { label: string; value: string }) {
+function Tile({ label, value }: { label: string; value: number | null }) {
   return (
     <div>
-      <div className="display-num text-[clamp(2.8rem,5vw,4.2rem)] text-lilac">{value}</div>
-      <div className="kicker mt-2 text-[0.95rem] leading-snug text-lilac">{label}</div>
+      <div className="display-num text-[clamp(2.4rem,5vw,4.2rem)] text-lilac">{value == null ? "—" : <CountUp to={Math.round(value * 100)} suffix="%" duration={1400} />}</div>
+      <div className="kicker mt-2 text-[0.9rem] leading-snug text-lilac md:text-[0.95rem]">{label}</div>
     </div>
   );
 }

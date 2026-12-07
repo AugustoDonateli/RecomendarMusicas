@@ -3,7 +3,7 @@
 // "Sua retrospectiva": o DNA musical contado como story, com os dados reais da pessoa.
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { HoloDefs, HoloShape, TradingCard } from "@/components/fx/Objects";
 import { Mark } from "@/components/Mark";
 import { CountUp, RankList, Story, type Slide } from "@/components/story/Story";
@@ -44,21 +44,22 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
         <Center>
           <p className={`${K} rise`}>Sua retrospectiva</p>
           <h2 className={`${H} rise d1 mt-3 !text-[clamp(2.4rem,6vw,5.4rem)]`}>{first ? `Bora se conhecer, ${first}?` : "Bora se conhecer?"}</h2>
-          <p className={`${SUB} rise d3`}>Tudo o que o site aprendeu sobre o seu gosto, em poucas telas.</p>
+          <p className={`${SUB} rise d2`}>Tudo o que o site aprendeu sobre o seu gosto, em poucas telas.</p>
         </Center>
       ),
     },
     {
       id: "leitura",
       backdrop: { mix: [0.9, 0, 0], seed: 2, energy: 0.7 },
-      content: ({ active }) => (
+      duration: 9000,
+      content: ({ active, stage }) => (
         <Center>
           <p className={`${K} rise`}>A gente leu</p>
           <p className={`${BIG} pop d1 mt-2`}>
-            <CountUp to={dna.tracks} instant={!active} />
+            <CountUp to={dna.tracks} delay={stage + 450} instant={!active} />
           </p>
-          <p className={`${H} rise d3 mt-2 !text-[clamp(1.6rem,3vw,2.6rem)]`}>músicas suas</p>
-          <p className={`${SUB} rise d4`}>
+          <p className={`${H} rise after mt-2 !text-[clamp(1.6rem,3vw,2.6rem)]`}>músicas suas</p>
+          <p className={`${SUB} rise after d1`}>
             {dna.enriched.toLocaleString("pt-BR")} com análise completa. O modelo já aprendeu com {data.modelUpdates.toLocaleString("pt-BR")} {data.modelUpdates === 1 ? "sinal seu" : "sinais seus"}.
           </p>
         </Center>
@@ -106,7 +107,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
               <p className="kicker rise text-white/80">Seu artista central</p>
               <h2 className={`${H} rise d1 mt-2`}>{topArtist.label}</h2>
               {dna.topArtists.length > 1 && (
-                <ol className="rise d3 mt-6 text-left">
+                <ol className="rise d2 mt-6 text-left">
                   {dna.topArtists.slice(1, 5).map((a, i) => (
                     <li key={a.label} className={`flex items-center gap-4 border-t border-white/70 py-2.5 ${i === Math.min(3, dna.topArtists.length - 2) ? "border-b" : ""}`}>
                       <span className="w-5 text-right font-bold text-white/80">{i + 2}</span>
@@ -128,22 +129,23 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
         <Center>
           <p className={`${K} rise`}>Sua época favorita</p>
           <p className={`${BIG} pop d1 mt-2 !text-[clamp(5rem,15vw,12rem)]`}>{topDecade.label.replace(/s$/, "")}</p>
-          <p className={`${H} rise d3 mt-2 !text-[clamp(1.5rem,2.8vw,2.4rem)]`}>{pct(topDecade.pct)} das suas músicas são dessa década</p>
-          {otherDecades.length > 0 && <p className={`${SUB} rise d4`}>Depois vêm {otherDecades.map((d) => `os anos ${d.label.replace(/s$/, "")} (${pct(d.pct)})`).join(" e ")}.</p>}
+          <p className={`${H} rise d2 mt-2 !text-[clamp(1.5rem,2.8vw,2.4rem)]`}>{pct(topDecade.pct)} das suas músicas são dessa década</p>
+          {otherDecades.length > 0 && <p className={`${SUB} rise d3`}>Depois vêm {otherDecades.map((d) => `os anos ${d.label.replace(/s$/, "")} (${pct(d.pct)})`).join(" e ")}.</p>}
         </Center>
       ),
     },
     nichePct != null && {
       id: "nicho",
       backdrop: { mix: [0.9, 0, 0], seed: 5, energy: 0.75 },
-      content: ({ active }) => (
+      duration: 9000,
+      content: ({ active, stage }) => (
         <Center>
           <p className={`${K} rise`}>No espectro nicho ↔ popular</p>
           <p className={`${BIG} pop d1 mt-2`}>
-            <CountUp to={nichePct} suffix="%" instant={!active} />
+            <CountUp to={nichePct} suffix="%" delay={stage + 450} instant={!active} />
           </p>
-          <p className={`${H} rise d3 mt-2 !text-[clamp(1.6rem,3vw,2.6rem)]`}>nichado</p>
-          <p className={`${SUB} rise d4`}>
+          <p className={`${H} rise after mt-2 !text-[clamp(1.6rem,3vw,2.6rem)]`}>nichado</p>
+          <p className={`${SUB} rise after d1`}>
             {nichePct > 66
               ? "Você garimpa longe do mainstream. Lado B é com você."
               : nichePct > 33
@@ -167,7 +169,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
                   src={src}
                   alt=""
                   className={`pop aspect-square w-full rounded-md object-cover shadow-[0_18px_40px_-12px_#000] ${i >= 4 ? "hidden sm:block" : ""}`}
-                  style={{ animationDelay: `${0.05 + i * 0.07}s`, transform: `rotate(${((i * 37) % 9) - 4}deg)` }}
+                  style={{ "--i": i, "--step": "0.07s", transform: `rotate(${((i * 37) % 9) - 4}deg)` } as CSSProperties}
                 />
               ))}
             </div>
@@ -194,7 +196,8 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
     dna.audio.energy != null && {
       id: "som",
       backdrop: { mix: [0.4, 0.8, 0], seed: 8, energy: 0.75 },
-      content: ({ active }) => (
+      duration: 8000,
+      content: ({ active, stage }) => (
         <Center wide>
           <p className={`${K} rise`}>O seu som, em números</p>
           <div className="mt-8 mx-auto grid max-w-4xl grid-cols-1 gap-8 sm:grid-cols-3 sm:gap-10">
@@ -204,7 +207,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
               ...(dna.bpmMedian ? [{ v: Math.round(dna.bpmMedian), suffix: "", l: "BPM mediano" }] : [{ v: Math.round((dna.audio.danceability ?? 0) * 100), suffix: "%", l: "dançante" }]),
             ].map((x, i) => (
               <div key={x.l} className={`pop d${i + 1}`}>
-                <CountUp to={x.v} suffix={x.suffix} instant={!active} className="display-num block text-lilac text-[clamp(3.4rem,7vw,5.6rem)]" />
+                <CountUp to={x.v} suffix={x.suffix} delay={stage + 450 + i * 300} instant={!active} className="display-num block text-lilac text-[clamp(3.4rem,7vw,5.6rem)]" />
                 <span className="kicker mt-1 block text-lilac text-lg">{x.l}</span>
               </div>
             ))}
@@ -220,7 +223,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
         <Center>
           <div className="mx-auto max-w-[min(26rem,66vw)]">
             <p className="kicker rise text-white/80">O que a IA percebeu</p>
-            <blockquote className="display rise d2 mt-4 line-clamp-[8] text-lilac text-[clamp(1.05rem,1.9vw,1.6rem)] !leading-[1.2]">“{dossier.summary}”</blockquote>
+            <blockquote className="display rise d1 mt-4 line-clamp-[8] text-lilac text-[clamp(1.05rem,1.9vw,1.6rem)] !leading-[1.2]">“{dossier.summary}”</blockquote>
           </div>
         </Center>
       ),
@@ -250,7 +253,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
             <div className="w-full max-w-md text-center md:text-left">
               <p className="kicker rise text-white/80">Seu padrão mais forte</p>
               <h2 className={`${H} rise d1 mt-2 !text-[clamp(1.7rem,3.2vw,2.8rem)]`}>{pattern.title}</h2>
-              <p className={`${SUB} rise d3 line-clamp-5 md:mx-0`}>{pattern.evidence}</p>
+              <p className={`${SUB} rise d2 line-clamp-5 md:mx-0`}>{pattern.evidence}</p>
             </div>
           </div>
         </Center>
@@ -282,7 +285,7 @@ export function DnaStory({ data, name, onExit }: { data: DnaData; name?: string 
               </div>
             </div>
           </div>
-          <div className="rise d3 mt-7 flex flex-wrap justify-center gap-3">
+          <div className="rise d2 mt-7 flex flex-wrap justify-center gap-3">
             <Link href="/descobrir" className="btn btn-primary !px-7 !py-4">
               Ver recomendações
             </Link>

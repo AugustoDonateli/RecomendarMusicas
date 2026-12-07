@@ -2,12 +2,24 @@
 
 // Story em tela cheia: uma tela por vez, fundo que muda de clima, barra de progresso,
 // "Próximo" no canto, avanço automático (segura pra pausar), teclado, rolagem e toque.
+// Troca de tela vertical: a tela inteira (fundo animado junto) sobe e a próxima entra por baixo;
+// ao voltar, o contrário. Os textos da tela nova entram em ordem depois que ela assenta.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBackdrop, type BackdropTarget } from "@/components/fx/Backdrop";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { SLIDE_MS, useBackdrop, useBackdropApi, type BackdropTarget } from "@/components/fx/Backdrop";
 import { Wordmark } from "@/components/Mark";
 
-export type SlideCtx = { active: boolean; go: (i: number) => void; next: () => void; index: number; count: number };
+export type SlideCtx = {
+  active: boolean;
+  go: (i: number) => void;
+  next: () => void;
+  index: number;
+  count: number;
+  /** A tela está saindo pra frente e pediu um tempo pra animar a saída (ver Slide.exit). */
+  exiting: boolean;
+  /** Quando (ms depois de montar) os textos desta tela começam a entrar. */
+  stage: number;
+};
 
 export type Slide = {
   id: string;
@@ -17,7 +29,15 @@ export type Slide = {
   /** Botão branco do rodapé (troca o padrão da story). null = sem botão. */
   cta?: ReactNode | null;
   content: (ctx: SlideCtx) => ReactNode;
+  /** Ao avançar, segura a tela por esse tempo (ms) com ctx.exiting = true (ex.: o pacote abrindo). */
+  exit?: number;
 };
+
+/** Espera antes dos textos entrarem: na primeira tela, quase nada; depois de uma troca, a tela assentar. */
+const STAGE_FIRST = 150;
+const STAGE_NAV = 470;
+/** Toques logo depois de uma troca são ignorados (evita pular duas telas sem querer). */
+const TAP_GUARD = 450;
 
 const INTERACTIVE = "a,button,input,select,textarea,label,[role=slider],[data-interactive]";
 
@@ -41,16 +61,25 @@ export function Story({
   top?: ReactNode;
 }) {
   const [index, setIndex] = useState(() => Math.min(Math.max(0, initial), slides.length - 1));
-  const [leaving, setLeaving] = useState<{ index: number; key: number } | null>(null);
+  /** A última troca: de onde veio, pra que lado, e se a tela que saiu animou a saída. */
+  const [nav, setNav] = useState<{ from: number; dir: 1 | -1; key: number; held: boolean } | null>(null);
+  /** A tela que sai continua na tela enquanto desliza. */
+  const [outgoing, setOutgoing] = useState(false);
+  /** Pra onde vai depois que a tela atual terminar de animar a saída (Slide.exit). */
+  const [exitTo, setExitTo] = useState<number | null>(null);
+  const exiting = exitTo != null;
   const [paused, setPaused] = useState(false);
   const [held, setHeld] = useState(false);
   const progressRef = useRef<HTMLDivElement>(null);
   const elapsed = useRef(0);
   const lock = useRef(0);
+  const lastNav = useRef(0);
   const count = slides.length;
   const slide = slides[index];
+  const backdrop = useBackdropApi();
 
-  useBackdrop(slide.backdrop);
+  // O clima da primeira tela; depois, cada troca desliza o fundo junto (go → backdrop.slide).
+  useBackdrop(nav ? null : slide.backdrop);
 
   // Enquanto a story está aberta, a página de trás não rola e a navegação some (o fundo vivo continua).
   useEffect(() => {
@@ -64,24 +93,49 @@ export function Story({
     };
   }, []);
 
+  const change = useCallback(
+    (target: number, heldExit: boolean) => {
+      const dir = target > index ? 1 : -1;
+      backdrop?.slide(slides[target].backdrop, dir);
+      setNav({ from: index, dir, key: Date.now(), held: heldExit });
+      setOutgoing(true);
+      setIndex(target);
+    },
+    [index, slides, backdrop],
+  );
   const go = useCallback(
     (i: number) => {
       const target = Math.min(Math.max(0, i), count - 1);
-      if (target === index) return;
-      setLeaving({ index, key: Date.now() });
-      setIndex(target);
+      if (target === index || exiting) return;
+      const hold = slides[index].exit ?? 0;
+      if (target === index + 1 && hold > 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) setExitTo(target);
+      else change(target, false);
     },
-    [count, index],
+    [count, index, slides, exiting, change],
   );
   const next = useCallback(() => go(index + 1), [go, index]);
   const prev = useCallback(() => go(index - 1), [go, index]);
 
-  // A tela que sai some depois da animação.
+  // A saída animada termina e a troca acontece.
+  const finishExit = useEffectEvent(() => {
+    if (exitTo == null) return;
+    setExitTo(null);
+    change(exitTo, true);
+  });
+  const exitMs = slide.exit ?? 0;
   useEffect(() => {
-    if (!leaving) return;
-    const t = setTimeout(() => setLeaving(null), 460);
+    if (exitTo == null) return;
+    const t = setTimeout(finishExit, exitMs);
     return () => clearTimeout(t);
-  }, [leaving]);
+  }, [exitTo, exitMs]);
+
+  // A tela que sai é desmontada quando termina de deslizar.
+  useEffect(() => {
+    if (!nav) return;
+    lastNav.current = nav.key;
+    const t = setTimeout(() => setOutgoing(false), SLIDE_MS + 60);
+    return () => clearTimeout(t);
+  }, [nav]);
 
   // Cada tela começa a contar do zero.
   useEffect(() => {
@@ -169,16 +223,29 @@ export function Story({
   // Toque na tela: lado esquerdo volta, o resto avança (como nas stories).
   const onStageClick = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+    if (Date.now() - lastNav.current < TAP_GUARD) return;
     const x = e.clientX / window.innerWidth;
     if (x < 0.28) prev();
     else next();
   };
 
   const footerCta = slide.cta === undefined ? cta : slide.cta;
-  const ctx = (i: number): SlideCtx => ({ active: i === index, go, next, index: i, count });
+  const stage = nav ? STAGE_NAV : STAGE_FIRST;
+  const ctx = (i: number): SlideCtx => ({
+    active: i === index,
+    go,
+    next,
+    index: i,
+    count,
+    exiting: i === index ? exiting : !!nav?.held,
+    stage,
+  });
+  // Na troca, as duas telas ficam no palco (sempre em ordem, pra o React não mover a que já estava).
+  const shown = outgoing && nav && nav.from !== index ? [nav.from, index].sort((a, b) => a - b) : [index];
+  const up = nav?.dir === 1;
 
   return (
-    <div className="fixed inset-0 z-40 select-none overflow-hidden" aria-roledescription="story">
+    <div className="fixed inset-0 z-40 select-none overflow-hidden" aria-roledescription="story" style={{ "--step": "0.3s", "--rise": "34px", "--after": "2.35s" } as CSSProperties}>
       {/* Topo: voltar · marca · pausar/fechar */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-5 pt-5 md:px-8 md:pt-7">
         <button className="icon-btn pointer-events-auto" onClick={index === 0 && onExit ? onExit : prev} aria-label={index === 0 && onExit ? exitLabel : "Voltar"} disabled={index === 0 && !onExit}>
@@ -223,14 +290,24 @@ export function Story({
         onPointerUp={() => setHeld(false)}
         onPointerLeave={() => setHeld(false)}
       >
-        {leaving && leaving.index !== index && (
-          <div key={`leave-${leaving.key}`} className="leave pointer-events-none absolute inset-0" aria-hidden>
-            {slides[leaving.index].content(ctx(leaving.index))}
-          </div>
-        )}
-        <section key={slide.id} className="absolute inset-0" role="group" aria-roledescription="tela" aria-label={`${index + 1} de ${count}`}>
-          {slide.content(ctx(index))}
-        </section>
+        {/* As duas telas usam o mesmo elemento: a que sai é a mesma que estava (nada reinicia nela). */}
+        {shown.map((i) => {
+          const out = i !== index;
+          return (
+            <section
+              key={slides[i].id}
+              className={`absolute inset-0 ${out ? `pointer-events-none ${up ? "out-up" : "out-down"}` : outgoing ? (up ? "in-up" : "in-down") : ""}`}
+              style={{ "--stage": `${stage}ms` } as CSSProperties}
+              role={out ? undefined : "group"}
+              aria-roledescription={out ? undefined : "tela"}
+              aria-label={out ? undefined : `${index + 1} de ${count}`}
+              aria-hidden={out || undefined}
+              inert={out}
+            >
+              {slides[i].content(ctx(i))}
+            </section>
+          );
+        })}
       </div>
 
       {/* Rodapé: Próximo · botão branco · contagem */}
@@ -238,14 +315,14 @@ export function Story({
         <div className="relative flex items-end justify-between">
           <div className="pointer-events-auto flex flex-col items-center gap-1.5">
             {index < count - 1 && (
-              <>
+              <div key={index} className="next-in flex flex-col items-center gap-1.5">
                 <span className="text-[11px] font-semibold text-white/70">Próximo</span>
                 <button className="icon-btn" onClick={next} aria-label="Próximo">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                     <path d="M12 5v14M6 13l6 6 6-6" />
                   </svg>
                 </button>
-              </>
+              </div>
             )}
           </div>
           <div className="pointer-events-auto absolute bottom-1 left-1/2 -translate-x-1/2">{footerCta}</div>
@@ -268,10 +345,11 @@ export function Story({
   );
 }
 
-/** Número que conta até o valor quando aparece. */
+/** Número que conta até o valor quando aparece na tela (acelera e desacelera, ~2 s). */
 export function CountUp({
   to,
-  duration = 1700,
+  duration = 1900,
+  delay = 0,
   suffix = "",
   decimals = 0,
   className,
@@ -279,10 +357,12 @@ export function CountUp({
 }: {
   to: number;
   duration?: number;
+  /** Não começa antes desse tempo (ms depois de montar), mesmo já visível. */
+  delay?: number;
   suffix?: string;
   decimals?: number;
   className?: string;
-  /** Mostra o valor final direto (ex.: na cópia da tela que está saindo). */
+  /** Mostra o valor final direto (ex.: na tela que está saindo). */
   instant?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -295,16 +375,29 @@ export function CountUp({
       return;
     }
     let raf = 0;
-    const t0 = performance.now() + 250;
+    let t0 = 0;
+    const born = performance.now();
     const tick = (now: number) => {
       const k = Math.min(1, Math.max(0, (now - t0) / duration));
-      const e = k === 1 ? 1 : 1 - Math.pow(2, -10 * k); // easeOutExpo
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // acelera e desacelera
       el.textContent = fmt(to * e);
       if (k < 1) raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [to, duration, fmt, instant]);
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((en) => en.isIntersecting)) return;
+        io.disconnect();
+        t0 = Math.max(performance.now(), born + delay);
+        raf = requestAnimationFrame(tick);
+      },
+      { threshold: 0.5 },
+    );
+    io.observe(el);
+    return () => {
+      io.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [to, duration, delay, fmt, instant]);
   return (
     <span ref={ref} className={className} aria-label={fmt(to)}>
       {fmt(instant ? to : 0)}
@@ -316,9 +409,13 @@ export function CountUp({
 export function RankList({ items, tone = "white" }: { items: { title: string; sub?: string; href?: string; onClick?: () => void }[]; tone?: "white" | "lilac" | "coral" }) {
   const color = tone === "lilac" ? "text-lilac" : tone === "coral" ? "text-coral" : "text-white";
   return (
-    <ol className="w-full">
+    <ol className="w-full" style={{ "--base": "0.3s", "--step": "0.14s" } as CSSProperties}>
       {items.map((it, i) => (
-        <li key={`${it.title}-${i}`} className={`rise d${Math.min(6, i + 1)} rule flex items-center gap-4 py-4 md:gap-6 md:py-5 ${i === items.length - 1 ? "border-b border-b-white/85" : ""}`}>
+        <li
+          key={`${it.title}-${i}`}
+          style={{ "--i": i } as CSSProperties}
+          className={`rise rule flex items-center gap-4 py-4 md:gap-6 md:py-5 ${i === items.length - 1 ? "border-b border-b-white/85" : ""}`}
+        >
           <span className="w-6 shrink-0 text-right text-lg font-bold text-white/90 md:text-xl">{i + 1}</span>
           <span className="min-w-0 flex-1 text-left">
             <span className={`display block truncate ${color} ${i === 0 ? "text-[clamp(1.5rem,4.4vw,3.6rem)]" : "text-[clamp(1.15rem,3vw,2.5rem)]"}`}>{it.title}</span>

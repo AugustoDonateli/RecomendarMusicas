@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Wordmark } from "@/components/Mark";
 
 const LINKS = [
@@ -68,17 +68,54 @@ export function Nav() {
   );
 }
 
+/** Abas com uma pílula branca que desliza até a aba escolhida. */
 function NavLinks({ path, className = "" }: { path: string; className?: string }) {
+  // A pílula já sai andando no clique, sem esperar a página nova carregar.
+  const [picked, setPicked] = useState(path);
+  const [seenPath, setSeenPath] = useState(path);
+  if (seenPath !== path) {
+    setSeenPath(path);
+    setPicked(path);
+  }
+  const navRef = useRef<HTMLElement>(null);
+  const pillRef = useRef<HTMLSpanElement>(null);
+  const placed = useRef(false);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    const pill = pillRef.current;
+    if (!nav || !pill) return;
+    const place = (animate: boolean) => {
+      const a = nav.querySelector<HTMLElement>("[data-active]");
+      if (!a || !a.offsetWidth) {
+        pill.style.opacity = "0";
+        return;
+      }
+      pill.style.transition = animate ? "" : "none";
+      pill.style.opacity = "1";
+      pill.style.transform = `translateX(${a.offsetLeft}px)`;
+      pill.style.width = `${a.offsetWidth}px`;
+    };
+    place(placed.current);
+    placed.current = true;
+    const ro = new ResizeObserver(() => place(false));
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [picked]);
+
   return (
-    <nav aria-label="Principal" className={`items-center gap-1 rounded-full border border-white/10 bg-[#161616cc] p-1 backdrop-blur-xl ${className}`}>
+    <nav ref={navRef} aria-label="Principal" className={`relative items-center gap-1 rounded-full border border-white/10 bg-[#161616cc] p-1 backdrop-blur-xl ${className}`}>
+      <span ref={pillRef} aria-hidden className="absolute bottom-1 left-0 top-1 rounded-full bg-white opacity-0 transition-[transform,width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]" />
       {LINKS.map((l) => {
-        const active = path.startsWith(l.href);
+        const active = picked.startsWith(l.href);
         return (
           <Link
             key={l.href}
             href={l.href}
-            aria-current={active ? "page" : undefined}
-            className={`flex-1 whitespace-nowrap rounded-full px-3 py-2 text-center text-sm font-semibold transition-colors md:flex-none md:px-4 ${active ? "bg-white text-black" : "text-white/70 hover:text-white"}`}
+            onClick={() => setPicked(l.href)}
+            data-active={active || undefined}
+            aria-current={path.startsWith(l.href) ? "page" : undefined}
+            className={`relative z-10 flex-1 whitespace-nowrap rounded-full px-3 py-2 text-center text-sm font-semibold transition-colors duration-300 md:flex-none md:px-4 ${active ? "text-black" : "text-white/70 hover:text-white"}`}
           >
             {l.label}
           </Link>
