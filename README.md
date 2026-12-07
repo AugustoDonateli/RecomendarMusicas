@@ -1,4 +1,6 @@
-# RecomendarMúsicas
+# garimpo
+
+> Antes se chamava RecomendarMúsicas. O projeto na Vercel e o endereço continuam com o nome antigo.
 
 Um site (para desktop) que conecta no seu Spotify, entende o seu gosto em detalhe e recomenda música nova
 com **% de chance de você curtir** e **o porquê**. Ele aprende com você o tempo todo, de forma discreta, e

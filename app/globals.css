@@ -300,7 +300,7 @@ input[type="checkbox"] {
   animation: shimmer 6s linear infinite;
 }
 
-/* A marca do site: um disco iridescente (não é o logo de ninguém). */
+/* Disco iridescente (avatar sem foto). */
 .mark {
   background: conic-gradient(from 210deg, #ff6f86, #ffb35c, #8fe07a, #5fe0ee, #6f7dff, #b07dff, #ff6f86);
 }

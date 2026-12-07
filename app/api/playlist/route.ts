@@ -19,7 +19,7 @@ export const POST = route(async (req: NextRequest) => {
   const { name, description, tracks } = parsed.data;
   const created = await spotify<{ id: string; external_urls?: { spotify?: string } }>(uid, "/me/playlists", {
     method: "POST",
-    body: JSON.stringify({ name, description: description ?? "Feita pelo RecomendarMúsicas", public: false }),
+    body: JSON.stringify({ name, description: description ?? "Garimpada pelo garimpo", public: false }),
   });
   for (const part of chunks(tracks, 100)) {
     await spotify(uid, `/playlists/${created.id}/items`, { method: "POST", body: JSON.stringify({ uris: part.map((t) => `spotify:track:${t.trackId}`) }) });

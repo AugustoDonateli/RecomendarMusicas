@@ -19,6 +19,6 @@ export const env = {
   supabaseSecretKey: () => process.env.SUPABASE_SECRET_KEY || required("SUPABASE_SERVICE_ROLE_KEY"),
   sessionSecret: () => required("SESSION_SECRET"),
   cronSecret: () => process.env.CRON_SECRET || null,
-  musicbrainzUserAgent: () => process.env.MUSICBRAINZ_USER_AGENT || "RecomendarMusicas/0.1 (projeto pessoal)",
+  musicbrainzUserAgent: () => process.env.MUSICBRAINZ_USER_AGENT || "garimpo/0.1 (projeto pessoal)",
   hasAnthropic: () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
 };

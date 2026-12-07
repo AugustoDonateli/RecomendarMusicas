@@ -130,7 +130,7 @@ export function Landing() {
         <Center>
           <div className="pop mx-auto w-[min(300px,62vw,38vh)]">
             <div className="tilt">
-              <CardPack lines={["Seus", "padrões", "de gosto"]} edge="RecomendarMúsicas" foot={["Pacote de cartas", "#1–5"]} />
+              <CardPack lines={["Seus", "padrões", "de gosto"]} edge="garimpo" foot={["Pacote de cartas", "#1–5"]} />
             </div>
           </div>
           <p className="kicker rise d3 mt-10 text-[clamp(1rem,1.4vw,1.15rem)] text-white">Ele lê suas playlists inteiras</p>
@@ -236,7 +236,7 @@ export function Landing() {
   return (
     <>
       <HoloDefs />
-      <h1 className="sr-only">RecomendarMúsicas</h1>
+      <h1 className="sr-only">garimpo</h1>
       <Story slides={slides} cta={cta} />
       <LoginError />
     </>

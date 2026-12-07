@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackdrop, type BackdropTarget } from "@/components/fx/Backdrop";
-import { Mark } from "@/components/Mark";
+import { Wordmark } from "@/components/Mark";
 
 export type SlideCtx = { active: boolean; go: (i: number) => void; next: () => void; index: number; count: number };
 
@@ -187,7 +187,7 @@ export function Story({
           </svg>
         </button>
         <div className="pointer-events-auto flex items-center gap-3">
-          <Mark size={34} />
+          <Wordmark height={26} className="text-[#f8f8f8]" />
           {top}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
