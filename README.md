@@ -25,7 +25,7 @@ exporta as playlists pro Spotify.
 | Vercel | ✅ Projeto `recomendar-musicas`, ligado a este repositório: cada push nesta branch publica sozinho |
 | Endereço | <https://recomendar-musicas.vercel.app> |
 | Variáveis já cadastradas | `APP_URL`, `SUPABASE_URL`, `CLAUDE_MODEL`, `SESSION_SECRET`, `CRON_SECRET` (os dois segredos foram gerados aleatoriamente) |
-| Testes | ✅ 61 testes de unidade, ponta a ponta com banco de verdade (69 verificações com ListenBrainz e 69 com Last.fm, mais 71 nas novidades), interface no navegador e as fontes abertas ao vivo |
+| Testes | ✅ 68 testes de unidade, ponta a ponta com banco de verdade (72 verificações com ListenBrainz e 69 com Last.fm, mais 71 nas novidades), interface no navegador e as fontes abertas ao vivo |
 
 **Falta só o que depende das suas contas** (ninguém além de você consegue criar):
 

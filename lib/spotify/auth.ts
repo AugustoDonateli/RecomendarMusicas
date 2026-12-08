@@ -20,7 +20,7 @@ export const redirectUri = () => `${env.appUrl()}/api/auth/callback`;
 export function createPkce() {
   const verifier = randomToken(48);
   const challenge = createHash("sha256").update(verifier).digest("base64url");
-  return { verifier, challenge, state: randomToken(16) };
+  return { verifier, challenge };
 }
 
 export function authorizeUrl(challenge: string, state: string): string {
