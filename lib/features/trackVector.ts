@@ -17,7 +17,7 @@ import { SOUND_DIM, SOUND_LABELS, TIMBRE_DIM } from "@/lib/features/soundLabels"
 import { encodeFreeTags, FREE_DIM, freeTagsOf } from "@/lib/features/freeTags";
 
 /** Mude este número sempre que o layout do vetor mudar (força recálculo). */
-export const VECTOR_VERSION = 4;
+export const VECTOR_VERSION = 5;
 
 const AUDIO_KEYS = ["energy", "valence", "danceability", "acousticness", "instrumentalness", "speechiness"] as const;
 const TEMPO_CENTERS = [80, 110, 140];
@@ -133,16 +133,18 @@ function rbf(value: number, centers: number[], sigma: number): number[] {
 
 // ── Valores escalares (usados também nos controles do perfil) ──────────
 
-/** 1 = bem nichado, 0 = mega popular. Usa ouvintes do Last.fm ou o rank do Deezer. */
+/**
+ * 1 = bem nichado, 0 = mega popular. Junta os ouvintes da comunidade (Last.fm, ou ListenBrainz na
+ * mesma escala) com o rank do Deezer. Cada fonte tem o seu sotaque: a comunidade é mais gringa e
+ * indie, e acha nichado o que é enorme no Brasil (ex.: Matuê); o Deezer é forte aqui. Com as duas,
+ * o Deezer pesa um pouco mais.
+ */
 export function nicheScore(card: TrackCard): number | null {
-  if (card.listeners != null && card.listeners > 0) {
-    // 1 mil ouvintes → ~1.0 · 100 mil → 0.5 · 10 milhões → 0.0
-    return clamp(1 - (Math.log10(card.listeners) - 3) / 4);
-  }
-  if (card.deezerRank != null && card.deezerRank > 0) {
-    return clamp(1 - card.deezerRank / 1_000_000);
-  }
-  return null;
+  // 1 mil ouvintes → ~1.0 · 100 mil → 0.5 · 10 milhões → 0.0
+  const byListeners = card.listeners != null && card.listeners > 0 ? clamp(1 - (Math.log10(card.listeners) - 3) / 4) : null;
+  const byDeezer = card.deezerRank != null && card.deezerRank > 0 ? clamp(1 - card.deezerRank / 1_000_000) : null;
+  if (byListeners != null && byDeezer != null) return 0.4 * byListeners + 0.6 * byDeezer;
+  return byListeners ?? byDeezer;
 }
 
 export function audioValue(card: TrackCard, key: (typeof AUDIO_KEYS)[number]): number | null {
@@ -265,7 +267,7 @@ export function buildTrackVector(card: TrackCard): number[] {
   v.push(...SOUND_LABELS.map((_, i) => (s ? (s[i] - 0.5) * 1.6 : 0)));
   v.push(...Array.from({ length: TIMBRE_DIM }, (_, i) => (s ? (s[SOUND_LABELS.length + i] - 0.5) * 1.0 : 0)));
 
-  // Marcas livres (da IA e do Last.fm): pegam padrões que nenhuma parte acima previu.
+  // Marcas livres (da IA e das tags da comunidade): pegam padrões que nenhuma parte acima previu.
   v.push(...encodeFreeTags(freeTagsOf(card)));
 
   v.push(1); // bias

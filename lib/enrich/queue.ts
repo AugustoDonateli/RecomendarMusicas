@@ -1,11 +1,13 @@
 // Fila de enriquecimento: busca tags, áudio, ano, BPM e descrições da IA para cada
 // faixa, em pedaços pequenos (cada "tick" trabalha alguns segundos e para).
+// (Os jobs "lastfm_track" e "lastfm_artist" têm esse nome por história: são as tags e a
+// popularidade da comunidade, que vêm do Last.fm ou, sem a chave dele, do ListenBrainz.)
 
 import { collectDescriptorBatch, describeTracks, submitDescriptorBatch } from "@/lib/ai/descriptors";
 import { aiAvailable } from "@/lib/ai/budget";
 import { chunks, db, inChunks, must } from "@/lib/db/supabase";
-import { getCards, getFeatureRows, getTrackRows, patchFeatures, refreshVectors, yearFromRelease } from "@/lib/db/catalog";
-import { artistListeners, artistTopTags, trackInfo, trackTopTags } from "@/lib/enrich/lastfm";
+import { getArtistRows, getCards, getFeatureRows, getTrackRows, patchFeatures, refreshVectors, yearFromRelease } from "@/lib/db/catalog";
+import { artistsCommunity, tracksCommunity, usingLastfm, type ArtistCommunity } from "@/lib/enrich/community";
 import { firstReleaseYear } from "@/lib/enrich/musicbrainz";
 import { trackByIsrc, trackBySearch, trackWithPreview } from "@/lib/enrich/deezer";
 import { soundFromPreview } from "@/lib/features/sound";
@@ -135,50 +137,92 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
     }
   }
 
-  // ── Artistas (Last.fm) ──
+  // ── Artistas (tags e ouvintes da comunidade) ──
   if (want("lastfm_artist") && timeLeft() > 3000) {
-    const jobs = await pending("lastfm_artist", 24, opts.refs);
-    await Promise.all(
-      jobs.map(async (j) => {
-        try {
-          const [tags, listeners] = await Promise.all([artistTopTags(j.ref), artistListeners(j.ref)]);
-          must(
-            await db().from("artists").upsert({ name_key: normalizeArtist(j.ref), name: j.ref, lastfm_tags: tags, lastfm_listeners: listeners, enriched_at: new Date().toISOString() }, { onConflict: "name_key" }),
-            "salvar artista",
-          );
-          await mark([j.id], "done");
-          processed++;
-        } catch (e) {
-          await failOrRetry(j, e);
-        }
-      }),
-    );
+    let jobs = await pending("lastfm_artist", usingLastfm() ? 24 : 40, opts.refs);
+    if (!usingLastfm() && jobs.length) {
+      // No ListenBrainz, os artistas vêm junto com as faixas (bloco de baixo). Aqui ficam só os que
+      // sobraram: já preenchidos → feito; com faixa ainda na fila → espera por ela; o resto → busca
+      // pelo nome no MusicBrainz (1 por segundo).
+      const rows = await getArtistRows(jobs.map((j) => j.ref));
+      const filled = jobs.filter((j) => rows.get(normalizeArtist(j.ref))?.enriched_at);
+      await mark(filled.map((j) => j.id), "done");
+      processed += filled.length;
+      jobs = jobs.filter((j) => !filled.includes(j));
+      if (jobs.length) {
+        let q = db().from("enrichment_jobs").select("id", { count: "exact", head: true }).eq("kind", "lastfm_track").eq("status", "pending");
+        if (opts.refs) q = q.in("ref", opts.refs.slice(0, 300));
+        const { count } = await q;
+        if ((count ?? 0) > 0) jobs = [];
+      }
+      jobs = jobs.slice(0, Math.max(0, Math.floor((timeLeft() - 2500) / 1100)));
+    }
+    const { results, errors } = await artistsCommunity(jobs.map((j) => j.ref));
+    for (const j of jobs) {
+      if (errors.has(j.ref)) {
+        await failOrRetry(j, errors.get(j.ref));
+        continue;
+      }
+      try {
+        const r = results.get(j.ref) ?? null;
+        must(
+          await db()
+            .from("artists")
+            .upsert({ name_key: normalizeArtist(j.ref), name: j.ref, lastfm_tags: r?.tags ?? [], lastfm_listeners: r?.listeners ?? null, enriched_at: new Date().toISOString() }, { onConflict: "name_key" }),
+          "salvar artista",
+        );
+        await mark([j.id], "done");
+        processed++;
+      } catch (e) {
+        await failOrRetry(j, e);
+      }
+    }
   }
 
-  // ── Faixas (Last.fm) ──
+  // ── Faixas (tags e popularidade da comunidade) ──
   if (want("lastfm_track") && timeLeft() > 4000) {
-    const jobs = await pending("lastfm_track", 36, opts.refs);
+    const jobs = await pending("lastfm_track", usingLastfm() ? 36 : 120, opts.refs);
     const rows = await getTrackRows(jobs.map((j) => j.ref));
-    await Promise.all(
-      jobs.map(async (j) => {
-        const t = rows.get(j.ref);
-        if (!t) return mark([j.id], "error", "faixa sumiu");
-        try {
-          const info = await trackInfo(t.artist_names[0] ?? "", t.name);
-          let tags = info?.tags ?? [];
-          if (j.priority >= 50 && tags.length < 4) {
-            const more = await trackTopTags(t.artist_names[0] ?? "", t.name);
-            if (more.length) tags = more;
-          }
-          await patchFeatures(j.ref, { lastfm_tags: tags, lastfm_listeners: info?.listeners ?? null, lastfm_playcount: info?.playcount ?? null }, ["lastfm", info ? "ok" : "missing"]);
-          touched.add(j.ref);
-          await mark([j.id], "done");
-          processed++;
-        } catch (e) {
-          await failOrRetry(j, e);
-        }
+    const gone = jobs.filter((j) => !rows.has(j.ref));
+    await mark(gone.map((j) => j.id), "error", "faixa sumiu");
+    const live = jobs.filter((j) => rows.has(j.ref));
+    const { results, errors } = await tracksCommunity(
+      live.map((j) => {
+        const t = rows.get(j.ref)!;
+        return { id: j.ref, artists: t.artist_names, title: t.name, deep: j.priority >= 50 };
       }),
     );
+    const artists = new Map<string, ArtistCommunity & { name: string }>();
+    for (const j of live) {
+      if (errors.has(j.ref)) {
+        await failOrRetry(j, errors.get(j.ref));
+        continue;
+      }
+      try {
+        const r = results.get(j.ref) ?? null;
+        await patchFeatures(j.ref, { lastfm_tags: r?.tags ?? [], lastfm_listeners: r?.listeners ?? null, lastfm_playcount: r?.playcount ?? null }, ["lastfm", r ? "ok" : "missing"]);
+        if (r?.artist) artists.set(normalizeArtist(r.artist.name), r.artist);
+        touched.add(j.ref);
+        await mark([j.id], "done");
+        processed++;
+      } catch (e) {
+        await failOrRetry(j, e);
+      }
+    }
+    // O ListenBrainz devolve o artista junto com a faixa: salva e dá baixa na fila dos artistas.
+    if (artists.size) {
+      const now = new Date().toISOString();
+      const list = [...artists.values()];
+      must(
+        await db()
+          .from("artists")
+          .upsert(list.map((a) => ({ name_key: normalizeArtist(a.name), name: a.name, lastfm_tags: a.tags, lastfm_listeners: a.listeners, enriched_at: now })), { onConflict: "name_key" }),
+        "salvar artistas",
+      );
+      for (const part of inChunks(list.map((a) => a.name))) {
+        await db().from("enrichment_jobs").update({ status: "done", updated_at: now }).eq("kind", "lastfm_artist").eq("status", "pending").in("ref", part);
+      }
+    }
   }
 
   // ── Deezer (BPM, popularidade, data) ──
@@ -294,7 +338,7 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
       }
     }
 
-    // 2) Novas descrições: só depois que o Last.fm passou (para a IA ver as tags).
+    // 2) Novas descrições: só depois das tags da comunidade (para a IA ver as tags).
     const aiJobs = await pending("ai", 500, opts.refs);
     if (aiJobs.length) {
       const lastfmPending = new Set<string>();

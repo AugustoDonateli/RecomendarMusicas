@@ -85,13 +85,20 @@ export async function patchFeatures(trackId: string, patch: Partial<Omit<Feature
   );
 }
 
-export type ArtistRow = { name_key: string; name: string; lastfm_tags: TagCount[] | null; lastfm_listeners: number | null; similar_artists: { name: string; match: number }[] | null };
+export type ArtistRow = {
+  name_key: string;
+  name: string;
+  lastfm_tags: TagCount[] | null;
+  lastfm_listeners: number | null;
+  similar_artists: { name: string; match: number; mbid?: string }[] | null;
+  enriched_at: string | null;
+};
 
 export async function getArtistRows(names: string[]): Promise<Map<string, ArtistRow>> {
   const keys = [...new Set(names.map(normalizeArtist))];
   const out = new Map<string, ArtistRow>();
   for (const part of inChunks(keys)) {
-    const rows = must(await db().from("artists").select("name_key, name, lastfm_tags, lastfm_listeners, similar_artists").in("name_key", part), "ler artistas") as ArtistRow[];
+    const rows = must(await db().from("artists").select("name_key, name, lastfm_tags, lastfm_listeners, similar_artists, enriched_at").in("name_key", part), "ler artistas") as ArtistRow[];
     rows.forEach((r) => out.set(r.name_key, r));
   }
   return out;

@@ -1,6 +1,6 @@
 // O pipeline de recomendação: da semente à lista final.
 //
-// 1. Sementes (depende do modo) → 2. candidatas de várias fontes (Last.fm, Deezer, IA)
+// 1. Sementes (depende do modo) → 2. candidatas de várias fontes (comunidade, Deezer, IA)
 // → 3. resolve no Spotify → 4. enriquece na hora → 5. filtros duros
 // → 6. ranking estágio 1 (modelo bayesiano + Thompson + controles do perfil)
 // → 7. ranking estágio 2 (Claude, com dossiê e hipóteses) → 8. calibração → salva.
@@ -11,9 +11,9 @@ import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
 import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
 import { db, must, toReal } from "@/lib/db/supabase";
-import { getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type TrackRow } from "@/lib/db/catalog";
+import { getArtistRows, getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type TrackRow } from "@/lib/db/catalog";
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
-import { artistTopTracks, similarArtists, similarTracks, tagTopTracks } from "@/lib/enrich/lastfm";
+import { artistTopTracks, communitySource, similarArtistsFor, similarTracksFor, tagTopTracks, type SimilarArtist } from "@/lib/enrich/community";
 import { enrichNow } from "@/lib/enrich/queue";
 import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, isHiddenFeature, trackScalars } from "@/lib/features/trackVector";
 import { freeTagContributions, freeTagsOf, type FreeTag } from "@/lib/features/freeTags";
@@ -75,7 +75,7 @@ export type PatternInfo = {
   rules: string[]; // regras medidas: "pra jogar (60% das faixas, contra 8% nas vizinhas)"
   traits: string[];
   avoid: string[];
-  tags: string[]; // tags do Last.fm usadas para garimpar
+  tags: string[]; // tags da comunidade usadas para garimpar
   confidence: number | null;
 };
 
@@ -129,13 +129,21 @@ const safe = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
   }
 };
 
-async function cachedSimilarArtists(name: string): Promise<{ name: string; match: number }[]> {
-  const key = normalizeArtist(name);
-  const row = must(await db().from("artists").select("similar_artists").eq("name_key", key).maybeSingle(), "ler artista") as { similar_artists: { name: string; match: number }[] | null } | null;
-  if (row?.similar_artists?.length) return row.similar_artists;
-  const sim = await safe(similarArtists(name, 25), []);
-  if (sim.length) await db().from("artists").upsert({ name_key: key, name, similar_artists: sim }, { onConflict: "name_key" });
-  return sim;
+/** Artistas parecidos com cada um (guardados no banco: o grafo muda devagar). `title` = uma música dele. */
+async function cachedSimilarArtists(items: { name: string; title?: string; mbid?: string }[]): Promise<SimilarArtist[][]> {
+  const rows = await getArtistRows(items.map((it) => it.name));
+  const out = items.map((it) => rows.get(normalizeArtist(it.name))?.similar_artists ?? []);
+  const missing = items.flatMap((it, i) => (out[i].length ? [] : [i]));
+  if (!missing.length) return out;
+  const fresh = await safe(similarArtistsFor(missing.map((i) => items[i]), 25), []);
+  await Promise.all(
+    missing.map(async (i, k) => {
+      const sim = fresh[k] ?? [];
+      out[i] = sim;
+      if (sim.length) await db().from("artists").upsert({ name_key: normalizeArtist(items[i].name), name: items[i].name, similar_artists: sim }, { onConflict: "name_key" });
+    }),
+  );
+  return out;
 }
 
 // ── Calibração: o % previsto vs. o que aconteceu de verdade ───────────
@@ -452,33 +460,35 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   const modeWithFocus = () => (focus ? `${modeText}\n${focusText(focus)}` : modeText);
 
   // ── 2) Candidatas ──
-  progress("Garimpando candidatas em várias fontes (Last.fm, Deezer, IA)…", 12);
+  progress(`Garimpando candidatas em várias fontes (${communitySource()}, Deezer, IA)…`, 12);
   const raw = new RawPool();
   const seedArtists = [...new Set(seeds.map((s) => s.artist_names[0]).filter(Boolean))].slice(0, 8);
 
-  const lastfmTask = (async () => {
-    const perSeed = await Promise.all(seeds.slice(0, 12).map((s) => safe(similarTracks(s.artist_names[0] ?? "", s.name, req.mode === "track" ? 50 : 25), [])));
+  // (As fontes "lastfm_*" têm esse nome por história: vêm do Last.fm ou do ListenBrainz.)
+  const similarTask = (async () => {
+    const seedList = seeds.slice(0, 12);
+    const perSeed = await safe(similarTracksFor(seedList.map((s) => ({ artists: s.artist_names, title: s.name })), req.mode === "track" ? 50 : 25), []);
     perSeed.forEach((list, i) => {
-      const s = seeds[i];
+      const s = seedList[i];
       list.forEach((t) => raw.add(t.artist, t.title, t.match * 0.9, "lastfm_similar", { seed: `Parecida com “${s.name}”, de ${s.artist_names[0]}` }));
     });
     // "Tipo essa": segundo salto a partir das mais parecidas.
     if (req.mode === "track" && perSeed[0]?.length) {
       const hop = perSeed[0].slice(0, 5);
-      const second = await Promise.all(hop.map((h) => safe(similarTracks(h.artist, h.title, 20), [])));
+      const second = await safe(similarTracksFor(hop.map((h) => ({ artists: [h.artist], title: h.title, mbid: h.mbid })), 20), []);
       second.forEach((list, i) => list.forEach((t) => raw.add(t.artist, t.title, t.match * hop[i].match * 0.8, "lastfm_similar2", { seed: `Parecida com “${hop[i].title}”, que lembra a sua escolha` })));
     }
   })();
 
   const artistTask = (async () => {
-    const simLists = await Promise.all(seedArtists.map((a) => cachedSimilarArtists(a)));
-    const agg = new Map<string, { name: string; score: number; via: string }>();
+    const simLists = await cachedSimilarArtists(seedArtists.map((a) => ({ name: a, title: seeds.find((s) => s.artist_names[0] === a)?.name })));
+    const agg = new Map<string, { name: string; score: number; via: string; mbid?: string }>();
     simLists.forEach((list, i) =>
       list.forEach((a) => {
         if (excluded.has(normalizeArtist(a.name))) return;
         const cur = agg.get(normalizeArtist(a.name));
         const score = (cur?.score ?? 0) + a.match;
-        agg.set(normalizeArtist(a.name), { name: a.name, score, via: cur?.via ?? seedArtists[i] });
+        agg.set(normalizeArtist(a.name), { name: a.name, score, via: cur?.via ?? seedArtists[i], mbid: cur?.mbid ?? a.mbid });
       }),
     );
     // Deezer: artistas relacionados (outro grafo, outra visão).
@@ -498,10 +508,10 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     // Distância maior: segundo salto no grafo de artistas.
     if (req.mode === "random" && (req.distance ?? 5) >= 5) {
       const hop = ranked.slice(3, 9);
-      const second = await Promise.all(hop.map((h) => cachedSimilarArtists(h.name)));
+      const second = await cachedSimilarArtists(hop.map((h) => ({ name: h.name, mbid: h.mbid })));
       second.forEach((list, i) => list.slice(5, 15).forEach((a) => {
         const k = normalizeArtist(a.name);
-        if (!agg.has(k) && !excluded.has(k)) agg.set(k, { name: a.name, score: a.match * 0.5, via: hop[i].name });
+        if (!agg.has(k) && !excluded.has(k)) agg.set(k, { name: a.name, score: a.match * 0.5, via: hop[i].name, mbid: a.mbid });
       }));
       ranked = [...agg.values()].sort((a, b) => b.score - a.score);
     }
@@ -544,7 +554,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   })();
 
   // Uma fonte falhar não derruba as outras.
-  await Promise.all([lastfmTask, artistTask, patternTask, tagTask, aiTask].map((t) => safe(t, undefined)));
+  await Promise.all([similarTask, artistTask, patternTask, tagTask, aiTask].map((t) => safe(t, undefined)));
   stats.raw = raw.map.size;
 
   // Pré-filtro barato (antes de gastar buscas no Spotify).

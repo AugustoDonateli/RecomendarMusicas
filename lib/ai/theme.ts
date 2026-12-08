@@ -1,7 +1,7 @@
 // A IA lê uma playlist (nome, faixas com descrições e o perfil estatístico) e diz qual é o
 // FIO CONDUTOR dela: pode ser o uso ("pra jogar"), um momento cultural ("virais de 2020",
 // "trilhas de novela"), a época, o idioma, o clima, o tipo de voz, o tema das letras…
-// O resultado guia as candidatas, o reranking e as tags garimpadas no Last.fm.
+// O resultado guia as candidatas, o reranking e as tags garimpadas na comunidade (Last.fm ou ListenBrainz).
 
 import { z } from "zod";
 import { structured } from "@/lib/ai/client";
@@ -12,7 +12,7 @@ const Schema = z.object({
   rules: z.array(z.string()).describe("2 a 5 regras concretas que uma faixa nova precisa seguir para caber"),
   flexible: z.array(z.string()).describe("o que varia livremente (ex.: gênero, idioma, época)"),
   avoid: z.array(z.string()).describe("o que quebraria a playlist"),
-  lastfm_tags: z.array(z.string()).describe("2 a 5 tags do Last.fm, em inglês, que garimpam faixas desse padrão (ex.: 'video game music', 'phonk', 'tiktok', 'study')"),
+  lastfm_tags: z.array(z.string()).describe("2 a 5 tags de comunidade musical (estilo Last.fm/MusicBrainz), em inglês e minúsculas, que garimpam faixas desse padrão (ex.: 'video game music', 'phonk', 'bossa nova', 'study')"),
   confidence: z.number().describe("0 a 1"),
 });
 export type SetTheme = z.infer<typeof Schema>;

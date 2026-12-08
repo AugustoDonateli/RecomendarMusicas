@@ -25,7 +25,7 @@ exporta as playlists pro Spotify.
 | Vercel | ✅ Projeto `recomendar-musicas`, ligado a este repositório: cada push nesta branch publica sozinho |
 | Endereço | <https://recomendar-musicas.vercel.app> |
 | Variáveis já cadastradas | `APP_URL`, `SUPABASE_URL`, `CLAUDE_MODEL`, `SESSION_SECRET`, `CRON_SECRET` (os dois segredos foram gerados aleatoriamente) |
-| Testes | ✅ 48 testes de unidade, ponta a ponta com banco de verdade (66 verificações, mais 71 nas novidades), interface no navegador e as fontes abertas ao vivo |
+| Testes | ✅ 61 testes de unidade, ponta a ponta com banco de verdade (69 verificações com ListenBrainz e 69 com Last.fm, mais 71 nas novidades), interface no navegador e as fontes abertas ao vivo |
 
 **Falta só o que depende das suas contas** (ninguém além de você consegue criar):
 
@@ -33,7 +33,6 @@ exporta as playlists pro Spotify.
    `https://recomendar-musicas.vercel.app/api/auth/callback` e cadastre os e-mails em **User Management**.
 2. **Chaves**: em **Vercel → recomendar-musicas → Settings → Environment Variables**, adicione:
    - `SPOTIFY_CLIENT_ID` e `SPOTIFY_CLIENT_SECRET` (do app do Spotify);
-   - `LASTFM_API_KEY` (passo 2);
    - `ANTHROPIC_API_KEY` (passo 3, recomendado);
    - `SUPABASE_SECRET_KEY`: Supabase → projeto → **Project Settings → API Keys** → **Secret keys** →
      copie a `sb_secret_...`.
@@ -48,7 +47,7 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
 ## Como a precisão funciona (em 1 minuto)
 
 1. **O "cartão" de cada música.** São mais de 150 números por faixa:
-   - tags da comunidade (Last.fm);
+   - tags da comunidade e popularidade (ListenBrainz, grátis; ou Last.fm, se você tiver a chave paga);
    - energia, clima e dançabilidade (ReccoBeats);
    - BPM (Deezer) e ano do primeiro lançamento (MusicBrainz);
    - **o som em si**: o site ouve a prévia de 30 s de cada música (Deezer) e mede brilho, peso dos graves,
@@ -60,7 +59,7 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
      (pra jogar, treinar, estudar, dirigir, festa, relaxar, dormir, a dois).
    - **marcas livres**, sem lista fixa: o que nenhum campo acima previu (ex.: *letra sobre saudade*,
      *música de churrasco*, *pra faxina*). Vêm da IA (que reaproveita a grafia das marcas já usadas) e
-     das tags do Last.fm que não cabem no vocabulário. Entram no vetor por *hashing*, então qualquer
+     das tags da comunidade que não cabem no vocabulário. Entram no vetor por *hashing*, então qualquer
      marca nova vira número sem migração, e o modelo de cada pessoa aprende o peso dela sozinho.
 2. **Um modelo só seu.** Uma regressão logística bayesiana que aprende com cada sinal e sabe o quanto ainda
    não sabe. Ela usa *Thompson sampling* para testar coisas novas na medida certa.
@@ -81,14 +80,15 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
    modelo **só daquele conjunto**. Ele compara a playlist com o resto da sua biblioteca, com música em geral,
    com faixas "parecidas no gênero" e com as próprias candidatas. Assim aparece o que **define** a playlist,
    mesmo quando não é o gênero: *pra jogar*, *viralizou em 2020*, *anos 80*, *em espanhol*, *aberturas de anime*.
-   - As regras claras viram buscas por tag no Last.fm. Exemplo: *pra jogar* → `gaming`.
+   - As regras claras viram buscas por tag na comunidade (ListenBrainz ou Last.fm). Exemplo: *pra jogar* → `gaming`.
    - O Claude lê o nome e as faixas e diz o tema com as próprias palavras.
    - Tudo isso aparece no cartão **"O padrão que encontrei"**.
 
 Pipeline de cada lista:
 
 1. **Sementes:** escolhidas conforme o modo.
-2. **Candidatas:** similares do Last.fm, grafo de artistas do Last.fm e do Deezer, e sugestões do Claude.
+2. **Candidatas:** músicas parecidas e grafo de artistas da comunidade (ListenBrainz ou Last.fm), artistas
+   relacionados do Deezer, buscas por tag e sugestões do Claude.
 3. **Busca no Spotify.**
 4. **Análise na hora** de cada candidata.
 5. **Filtros:** já ouvida, "já conheço", excluídos, idioma, música feita por IA.
@@ -103,7 +103,7 @@ Pipeline de cada lista:
 - O app fica em **Development Mode**: no máximo **5 usuários** (você + 4 amigos), cadastrados à mão.
 - **O dono do app precisa ter Spotify Premium.**
 - O Spotify não fornece mais recomendações, *audio features*, artistas relacionados nem popularidade.
-  Por isso o site usa Last.fm, Deezer, MusicBrainz, ReccoBeats e Claude. O Spotify fica só com login,
+  Por isso o site usa ListenBrainz, Deezer, MusicBrainz, ReccoBeats e Claude. O Spotify fica só com login,
   histórico, sinais e exportação.
 - Os termos do Spotify proíbem treinar IA com o conteúdo dele. O modelo aqui é pessoal e usa features
   de fontes abertas. Revise os termos antes de abrir para o público.
@@ -125,10 +125,14 @@ Você vai precisar de: **Node.js 20 ou mais novo** e ~20 minutos.
 4. Em **User Management**, adicione o nome e o e-mail da conta Spotify de cada pessoa que vai usar
    (a sua também). Até 5.
 
-### 2. Last.fm (obrigatório, grátis)
+### 2. Tags e músicas parecidas: nada a fazer
 
-Crie uma chave em <https://www.last.fm/api/account/create> (pode pôr qualquer nome de aplicativo) e copie
-a **API key**.
+Vêm do **ListenBrainz** (da mesma fundação do MusicBrainz): grátis e sem chave.
+
+> **E o Last.fm?** Desde 1º de dezembro de 2026 o Last.fm só libera a API para quem assina o **Pro**.
+> Se você assinar, crie a chave em <https://www.last.fm/api/account/create> e coloque em `LASTFM_API_KEY`:
+> o site passa a usar o Last.fm no lugar do ListenBrainz (a comunidade dele é maior). Sem a chave, tudo
+> funciona do mesmo jeito.
 
 ### 3. Anthropic / Claude (recomendado)
 
@@ -273,7 +277,7 @@ lib/pipeline/            recomendação ponta a ponta, aprendizado com sinais, D
 lib/pack/                raridade das cartas e sequência de dias
 lib/history/             leitura do histórico estendido do Spotify
 lib/ai/                  Claude: descrições (sync e lote), dossiê, candidatas, escolha final
-lib/enrich/              Last.fm, Deezer, MusicBrainz, ReccoBeats e a fila de análise
+lib/enrich/              ListenBrainz (ou Last.fm), Deezer, MusicBrainz, ReccoBeats e a fila de análise
 lib/spotify/             login (PKCE), cliente com limites, importação, busca, sinais do Spotify
 supabase/migrations/     esquema do banco
 tests/                   testes do motor com dados sintéticos (inclui o teste de holdout)

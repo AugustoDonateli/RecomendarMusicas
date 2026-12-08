@@ -1,6 +1,6 @@
 // Marcas livres: o que a música É ou pra que SERVE, sem lista fixa ("letra sobre saudade",
-// "música de churrasco", "pra faxina", "songs about rain"…). Vêm da IA e das tags do Last.fm
-// que não cabem no vocabulário.
+// "música de churrasco", "pra faxina", "songs about rain"…). Vêm da IA e das tags da comunidade
+// (Last.fm ou ListenBrainz) que não cabem no vocabulário.
 //
 // Como uma lista aberta vira número? Por "hashing": cada marca (e cada palavra dela) cai em 2
 // casas de um bloco fixo do vetor, com sinal + ou −. Marca nova não precisa de lista, de
@@ -25,11 +25,11 @@ const STOP = new Set(
   "a o as os e de da do das dos du em no na nos nas pra pro para por com sem sobre um uma uns umas que musica musicas cancao cancoes letra letras playlist som sons tipo estilo the of to for and about with in on song songs music track tracks playlist vibe vibes".split(" "),
 );
 
-// Tags do Last.fm que não dizem nada da música.
+// Tags da comunidade que não dizem nada da música.
 const JUNK = new Set(
   "seen live favorite favorites favourite favourites fav favs love loved awesome amazing beautiful best cool good great nice epic perfect classic classics spotify albums i own my music all check out under 2000 listeners owned want to see live beautiful songs".split(" "),
 );
-const JUNK_PHRASES = ["seen live", "favorit", "favourit", "albums i own", "my ", "check out", "listeners", "i love", "to see", "wish list", "new music", "spotify", "playlist"];
+const JUNK_PHRASES = ["seen live", "favorit", "favourit", "albums i own", "my ", "check out", "listeners", "i love", "to see", "wish list", "new music", "spotify", "playlist", "remark/"];
 
 /** A chave de uma marca: sem acento, sem palavras vazias ("Letra sobre Saudade" → "saudade"). */
 export function freeTagKey(tag: string): string {
@@ -44,7 +44,7 @@ export function cleanFreeTag(tag: string): string {
   return tag.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 40);
 }
 
-/** Uma tag do Last.fm serve como marca livre? (não é lixo, nome do artista, ano, nem já está no vocabulário) */
+/** Uma tag da comunidade serve como marca livre? (não é lixo, nome do artista, ano, nem já está no vocabulário) */
 function usableLastfmTag(name: string, artists: string[]): boolean {
   const n = normalizeTag(name);
   if (n.length < 3 || n.length > 40 || /^\d+s?$/.test(n) || /^\d{4}/.test(n)) return false;
@@ -62,7 +62,7 @@ function fromLastfm(tags: TagCount[] | null | undefined, weight: number, artists
   }
 }
 
-/** As marcas livres de uma faixa (as da IA pesam pela confiança dela; as do Last.fm pela contagem). */
+/** As marcas livres de uma faixa (as da IA pesam pela confiança dela; as da comunidade pela contagem). */
 export function freeTagsOf(card: TrackCard): FreeTag[] {
   const byKey = new Map<string, FreeTag>();
   const add = (label: string, w: number) => {
@@ -166,7 +166,10 @@ export function freeTagWeights(items: { card: TrackCard; weight: number }[], mea
   const rows = [...agg.values()].map((a) => ({ label: `“${a.label}”`, weight: a.sum / (a.w || 1), share: a.w / total }));
   return {
     positive: rows.filter((r) => r.weight > 0 && r.share >= 0.05).sort((a, b) => b.weight * b.share - a.weight * a.share).slice(0, k),
-    negative: rows.filter((r) => r.weight < 0 && r.share >= 0.02).sort((a, b) => a.weight - b.weight).slice(0, k),
+    // "Contra" só vale para marca de uma minoria das suas faixas: o que está em 1/4 ou mais da sua
+    // biblioteca não é algo que você rejeita (peso negativo aí é só sobra de outra parte do vetor
+    // que já diz a mesma coisa, como a tag "indie folk" ao lado de "indie folk de fim de tarde").
+    negative: rows.filter((r) => r.weight < 0 && r.share >= 0.02 && r.share < 0.25).sort((a, b) => a.weight - b.weight).slice(0, k),
   };
 }
 

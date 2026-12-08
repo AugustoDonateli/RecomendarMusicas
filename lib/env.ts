@@ -14,6 +14,8 @@ export const env = {
   spotifyClientId: () => required("SPOTIFY_CLIENT_ID"),
   spotifyClientSecret: () => process.env.SPOTIFY_CLIENT_SECRET || null,
   lastfmKey: () => required("LASTFM_API_KEY"),
+  /** Opcional desde dez/2026 (o Last.fm passou a cobrar o Pro pela API). Sem ela, o site usa o ListenBrainz. */
+  hasLastfm: () => Boolean(process.env.LASTFM_API_KEY?.trim()),
   // Haiku 5.5: o mais barato (US$0,10 / US$0,50 por milhão de tokens), uns 40x menos que o Opus.
   claudeModel: () => process.env.CLAUDE_MODEL || "claude-haiku-5-5",
   /** Teto de gasto com IA por mês (US$). Chegou nele, a IA desliga até o mês virar. */

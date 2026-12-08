@@ -21,7 +21,13 @@ export async function setupStatus(): Promise<{ ok: boolean; items: SetupItem[] }
     },
     { id: "spotify_id", label: "Spotify: Client ID", ok: has("SPOTIFY_CLIENT_ID"), level: "required", hint: "Spotify Developer Dashboard → seu app → Settings." },
     { id: "spotify_secret", label: "Spotify: Client Secret", ok: has("SPOTIFY_CLIENT_SECRET"), level: "optional", hint: "Opcional (o login usa PKCE), mas deixa a renovação do acesso mais robusta." },
-    { id: "lastfm", label: "Last.fm: API key", ok: has("LASTFM_API_KEY"), level: "required", hint: "Grátis em last.fm/api/account/create. Sem ela não há tags nem músicas parecidas." },
+    {
+      id: "lastfm",
+      label: "Last.fm: API key",
+      ok: has("LASTFM_API_KEY"),
+      level: "optional",
+      hint: "Opcional: o Last.fm passou a cobrar o Pro pela API. Sem ela, as tags e as músicas parecidas vêm do ListenBrainz, de graça.",
+    },
     {
       id: "anthropic",
       label: "Claude (Anthropic): API key",

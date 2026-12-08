@@ -7,7 +7,7 @@ import { useBackdrop } from "@/components/fx/Backdrop";
 import { CountUp, RankList } from "@/components/story/Story";
 
 const KIND_PT: Record<string, string> = {
-  lastfm_track: "Tags e popularidade (Last.fm)",
+  lastfm_track: "Tags e popularidade da comunidade",
   lastfm_artist: "Perfil dos artistas",
   audio: "Áudio: energia, clima, dançabilidade",
   deezer: "BPM e data de lançamento",
