@@ -75,14 +75,45 @@ export async function getFeatureRows(ids: string[]): Promise<Map<string, Feature
   return out;
 }
 
-/** Garante uma linha em track_features e aplica um patch parcial. */
+export type FeaturePatch = { id: string; patch: Partial<Omit<FeatureRow, "track_id">>; source?: [string, string] };
+
+/**
+ * Garante as linhas em track_features e aplica patches parciais — em lote.
+ * Antes era uma faixa por vez (ler + gravar = 2 idas ao banco por faixa); agora são poucas
+ * idas para o lote inteiro. Linhas com colunas diferentes vão em upserts separados: num upsert
+ * em lote, coluna ausente numa linha viraria NULL e apagaria o que já existe.
+ */
+export async function patchFeaturesMany(items: FeaturePatch[]) {
+  if (!items.length) return;
+  // Uma faixa repetida no lote: junta os patches (o último vence) e as fontes.
+  const merged = new Map<string, { patch: Record<string, unknown>; sources: Record<string, string> }>();
+  for (const it of items) {
+    const cur = merged.get(it.id) ?? { patch: {}, sources: {} };
+    Object.assign(cur.patch, it.patch);
+    if (it.source) cur.sources[it.source[0]] = it.source[1];
+    merged.set(it.id, cur);
+  }
+  const ids = [...merged.keys()];
+  const existing = new Map<string, Record<string, string>>();
+  for (const part of inChunks(ids)) {
+    const rows = must(await db().from("track_features").select("track_id, sources").in("track_id", part), "ler fontes") as { track_id: string; sources: Record<string, string> | null }[];
+    rows.forEach((r) => existing.set(r.track_id, r.sources ?? {}));
+  }
+  const now = new Date().toISOString();
+  const groups = new Map<string, Record<string, unknown>[]>();
+  for (const [id, m] of merged) {
+    const row = { track_id: id, ...m.patch, sources: { ...(existing.get(id) ?? {}), ...m.sources }, updated_at: now };
+    const shape = Object.keys(row).sort().join(",");
+    groups.set(shape, [...(groups.get(shape) ?? []), row]);
+  }
+  for (const rows of groups.values()) {
+    for (const part of chunks(rows, 200)) must(await db().from("track_features").upsert(part, { onConflict: "track_id" }), "salvar features");
+  }
+}
+
+/** Uma faixa só (atalho para o lote). */
 export async function patchFeatures(trackId: string, patch: Partial<Omit<FeatureRow, "track_id">>, source?: [string, string]) {
-  const existing = must(await db().from("track_features").select("sources").eq("track_id", trackId).maybeSingle(), "ler fontes") as { sources: Record<string, string> } | null;
-  const sources = { ...(existing?.sources ?? {}), ...(source ? { [source[0]]: source[1] } : {}) };
-  must(
-    await db().from("track_features").upsert({ track_id: trackId, ...patch, sources, updated_at: new Date().toISOString() }, { onConflict: "track_id" }),
-    "salvar features",
-  );
+  await patchFeaturesMany([{ id: trackId, patch, source }]);
 }
 
 export type ArtistRow = {

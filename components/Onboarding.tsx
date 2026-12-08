@@ -29,6 +29,14 @@ export function Onboarding() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const running = useRef(false);
+  // Saiu da página: este laço para e a análise em segundo plano (na barra de cima) assume.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const addLog = (s: string) => setLog((l) => (l[l.length - 1] === s ? l : [...l.slice(-7), s]));
 
@@ -38,6 +46,7 @@ export function Onboarding() {
     let failures = 0;
     let ticks = 0;
     for (;;) {
+      if (!alive.current) break;
       try {
         // Nas primeiras rodadas a IA descreve na hora as suas músicas mais importantes
         // (o resto vai em lote, 50% mais barato).
@@ -130,7 +139,7 @@ export function Onboarding() {
         {phase === "importing" && "Lendo suas mais ouvidas, curtidas e playlists no Spotify…"}
         {phase === "analyzing" && "Analisando cada música: tags, áudio, época, popularidade e o olhar da IA. Na primeira vez leva alguns minutos."}
         {phase === "modeling" && "Montando o seu modelo pessoal e encontrando seus diferentes lados musicais…"}
-        {phase === "ready" && (done ? "Análise completa." : "Seu modelo já está pronto. A análise fina continua aqui enquanto a página estiver aberta.")}
+        {phase === "ready" && (done ? "Análise completa." : "Seu modelo já está pronto. A análise fina continua sozinha enquanto você usa o site.")}
       </p>
 
       {phase === "idle" && me?.user.importedAt && (

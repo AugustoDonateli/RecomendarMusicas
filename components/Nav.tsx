@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BackgroundAnalysis } from "@/components/BackgroundAnalysis";
 import { Wordmark } from "@/components/Mark";
 
 const LINKS = [
@@ -14,13 +15,13 @@ const LINKS = [
 
 export function Nav() {
   const path = usePathname();
-  const [me, setMe] = useState<{ name: string; image: string | null } | null>(null);
+  const [me, setMe] = useState<{ name: string; image: string | null; imported: boolean } | null>(null);
 
   useEffect(() => {
     if (path === "/") return;
     fetch("/api/me", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d?.user && setMe({ name: d.user.name, image: d.user.image }))
+      .then((d) => d?.user && setMe({ name: d.user.name, image: d.user.image, imported: Boolean(d.user.importedAt) }))
       .catch(() => {});
   }, [path]);
 
@@ -29,6 +30,7 @@ export function Nav() {
 
   return (
     <header data-chrome className="sticky top-0 z-30 w-full border-b border-white/[0.06] bg-[#1c1c1cb8] backdrop-blur-xl">
+      <BackgroundAnalysis active={Boolean(me?.imported)} />
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 md:h-20 md:px-6">
         <Link href={me ? "/descobrir" : "/"} aria-label="garimpo, início" className="-my-2 py-2 text-[#f8f8f8]">
           <Wordmark height={28} />

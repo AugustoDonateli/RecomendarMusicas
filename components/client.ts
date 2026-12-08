@@ -26,7 +26,21 @@ export const sendJson = <T>(url: string, body: unknown, method = "POST") =>
   fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => handle<T>(r));
 
 /** Lê uma resposta NDJSON linha a linha (progresso ao vivo). */
+// Trabalhos pesados em andamento (recomendação, importação…): a análise em segundo plano espera
+// eles terminarem para não disputar o servidor nem processar as mesmas faixas duas vezes.
+let heavy = 0;
+export const heavyWorkRunning = () => heavy > 0;
+
 export async function streamNdjson(url: string, body: unknown, onMessage: (msg: Record<string, unknown>) => void): Promise<void> {
+  heavy++;
+  try {
+    await streamNdjsonInner(url, body, onMessage);
+  } finally {
+    heavy--;
+  }
+}
+
+async function streamNdjsonInner(url: string, body: unknown, onMessage: (msg: Record<string, unknown>) => void): Promise<void> {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
   if (!res.ok || !res.body) {
     await handle(res);

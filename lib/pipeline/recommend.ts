@@ -11,7 +11,7 @@ import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
 import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
 import { db, must, toReal } from "@/lib/db/supabase";
-import { getArtistRows, getCards, getTrackRows, getVectors, patchFeatures, refreshVectors, type TrackRow } from "@/lib/db/catalog";
+import { getArtistRows, getCards, getTrackRows, getVectors, patchFeatures, patchFeaturesMany, refreshVectors, type TrackRow } from "@/lib/db/catalog";
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
 import { artistTopTracks, communitySource, similarArtistsFor, similarTracksFor, tagTopTracks, type SimilarArtist } from "@/lib/enrich/community";
 import { enrichNow } from "@/lib/enrich/queue";
@@ -324,6 +324,16 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   const seed = Date.now() % 2147483647;
   const rng = mulberry32(seed);
   const stats: Record<string, number> = {};
+  // Quanto tempo cada etapa levou (fica salvo junto com a lista, para medir e otimizar).
+  const t0 = Date.now();
+  let stage = "perfil";
+  let stageAt = t0;
+  const timeStage = (next: string) => {
+    const now = Date.now();
+    stats[`ms_${stage}`] = (stats[`ms_${stage}`] ?? 0) + (now - stageAt);
+    stage = next;
+    stageAt = now;
+  };
 
   progress("Lendo seu perfil e o que o site já aprendeu…", 3);
   let settings = await getSettings(userId);
@@ -460,6 +470,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   const modeWithFocus = () => (focus ? `${modeText}\n${focusText(focus)}` : modeText);
 
   // ── 2) Candidatas ──
+  timeStage("candidatas");
   progress(`Garimpando candidatas em várias fontes (${communitySource()}, Deezer, IA)…`, 12);
   const raw = new RawPool();
   const seedArtists = [...new Set(seeds.map((s) => s.artist_names[0]).filter(Boolean))].slice(0, 8);
@@ -547,7 +558,16 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     if (!(await aiAvailable())) return;
     const sample = [...libRows.values()].slice(0, 120).map((t) => `${t.artist_names[0]} – ${t.name}`);
     const sugg = await safe(
-      aiCandidates({ userId, dossier, modeText: modeWithFocus(), preferencesText: preferencesText(settings), knownArtists, knownSample: sample, count: req.mode === "surprise" ? 40 : 25 }),
+      aiCandidates({
+        userId,
+        dossier,
+        modeText: modeWithFocus(),
+        preferencesText: preferencesText(settings),
+        knownArtists,
+        knownSample: sample,
+        count: req.mode === "surprise" ? 40 : 25,
+        focused: Boolean(focus || targetClusterId || req.mode === "track" || req.mode === "playlist"),
+      }),
       [],
     );
     sugg.forEach((s) => raw.add(s.artist, s.title, 0.7, "ai", { why: s.why, hypothesisId: s.hypothesis_id, clusterId: s.cluster_id }));
@@ -575,6 +595,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   if (!pre.length) throw new Error("Não achei candidatas. Talvez a biblioteca ainda esteja sendo analisada — tente em alguns minutos.");
 
   // ── 3) Resolve no Spotify ──
+  timeStage("spotify");
   progress(`Encontrando ${pre.length} candidatas no Spotify…`, 35);
   const resolved = await resolveTracks(userId, pre.map((r) => ({ artist: r.artist, title: r.title })));
   const rowsByRaw = pre.map((r) => ({ r, t: resolved.get(trackKey(r.artist, r.title)) })).filter((x): x is { r: Raw; t: TrackRow } => !!x.t);
@@ -584,6 +605,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   if (!fresh.length) throw new Error("Todas as candidatas já eram conhecidas. Tente outro modo ou aumente a descoberta.");
 
   // ── 4) Enriquecimento imediato ──
+  timeStage("analise");
   progress("Analisando as candidatas (tags, áudio, época)…", 48);
   const ids = fresh.map((x) => x.t.spotify_id);
   await safe(enrichNow(ids, 15000), 0);
@@ -631,6 +653,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   cands = kept;
 
   // ── 6) Ranking estágio 1 ──
+  timeStage("modelo");
   progress("Pontuando com o seu modelo pessoal…", 58);
   const negIds = must(
     await db().from("events").select("track_id").eq("user_id", userId).in("type", ["thumb_down", "skip", "remove_export"]).gte("created_at", new Date(Date.now() - 90 * 86400000).toISOString()).limit(300),
@@ -658,9 +681,10 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   if ((await aiAvailable())) {
     const top = ranked.slice(0, 60).filter((c) => !c.card.ai);
     if (top.length) {
+      timeStage("ia_descreve");
       progress(`A IA está ouvindo de perto as ${top.length} melhores candidatas…`, 66);
       const desc = await safe(describeTracks(top.map((c) => c.card), userId), new Map());
-      for (const [id, d] of desc) await patchFeatures(id, { ai_descriptors: d }, ["ai", "ok"]);
+      await patchFeaturesMany([...desc].map(([id, d]) => ({ id, patch: { ai_descriptors: d }, source: ["ai", "ok"] as [string, string] })));
       if (desc.size) {
         await db().from("enrichment_jobs").update({ status: "done" }).eq("kind", "ai").in("ref", [...desc.keys()]);
         await refreshVectors([...desc.keys()]);
@@ -682,6 +706,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let note: string | null = null;
   const testing = dossier?.hypotheses.filter((h) => h.status === "testing") ?? [];
   if ((await aiAvailable()) && pool.length > count) {
+    timeStage("ia_escolhe");
     progress("Escolhendo a dedo as finais e explicando cada uma…", 78);
     try {
       const res = await rerank({
@@ -702,7 +727,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         if (!c || seen.has(c.trackId)) continue;
         seen.add(c.trackId);
         const hyp = p.hypothesis_id && testing.some((h) => h.id === p.hypothesis_id) ? p.hypothesis_id : null;
-        picks.push({ c, pct: clamp(p.predicted_like_pct / 100), reason: p.reason, hypothesisId: hyp });
+        picks.push({ c, pct: clamp(p.predicted_like_pct / 100), reason: p.reason || modelReason(c, model.posterior.mean), hypothesisId: hyp });
       }
     } catch (e) {
       stats.rerank_failed = 1;
@@ -728,6 +753,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   }).slice(0, count);
 
   // ── 8) Calibração + salvar ──
+  timeStage("salvar");
   progress("Salvando a lista…", 94);
   const pattern: PatternInfo | null = focus
     ? {
@@ -748,6 +774,8 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         confidence: focus.theme?.confidence ?? null,
       }
     : null;
+  timeStage("gravar");
+  stats.ms_total = Date.now() - t0;
   const batch = must(
     await db().from("recommendation_batches").insert({ user_id: userId, mode: req.origin ?? req.mode, params: { ...req, note, stats, pattern } }).select("id").single(),
     "salvar lote",

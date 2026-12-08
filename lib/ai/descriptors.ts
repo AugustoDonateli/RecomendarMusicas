@@ -167,33 +167,54 @@ const userPrompt = (cards: TrackCard[], known: string[] = []) =>
     .filter(Boolean)
     .join("\n\n");
 
-/** Descreve na hora (usado para candidatas e para o primeiro "uau"). Até ~25 por chamada. */
+/** Faixas por chamada na descrição na hora: a resposta sai em pedaços pequenos e em paralelo. */
+const SYNC_GROUP = 8;
+
+/**
+ * Descreve na hora (usado para candidatas e para o primeiro "uau"). O tempo de uma chamada cresce com
+ * o tamanho da resposta, então em vez de 25 faixas numa chamada (~40 s) vão grupos iguais de até 8
+ * em paralelo (~10–20 s). Mesmo prompt, mesmo conteúdo; o prompt fixo fica em cache.
+ */
 export async function describeTracks(cards: TrackCard[], userId: string | null): Promise<Map<string, AiDescriptors>> {
   const out = new Map<string, AiDescriptors>();
+  if (!cards.length) return out;
+  const n = Math.ceil(cards.length / SYNC_GROUP);
+  const size = Math.ceil(cards.length / Math.max(1, n));
   const groups: TrackCard[][] = [];
-  for (let i = 0; i < cards.length; i += 25) groups.push(cards.slice(i, i + 25));
+  for (let i = 0; i < cards.length; i += size) groups.push(cards.slice(i, i + size));
   const known = await knownFreeTags();
-  await Promise.all(
-    groups.map(async (group) => {
-      const res = await structured({
-        purpose: "descriptors",
-        userId,
-        system: DESCRIPTOR_SYSTEM,
-        user: userPrompt(group, known),
-        schema: DescriptorBatch,
-        effort: "low",
-        maxTokens: 12000,
-      });
-      for (const d of res.tracks) {
-        const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
-        const card = group[idx];
-        if (!card) continue;
-        const desc = toDescriptors(d);
-        out.set(card.id, desc);
-        rememberFreeTags(desc.free_tags ?? []);
+  // No máximo 4 chamadas ao mesmo tempo (não estoura o limite de tokens por minuto da conta).
+  // Um grupo que falhe não derruba os outros.
+  let next = 0;
+  let firstError: unknown = null;
+  const worker = async () => {
+    for (let g = next++; g < groups.length; g = next++) {
+      const group = groups[g];
+      try {
+        const res = await structured({
+          purpose: "descriptors",
+          userId,
+          system: DESCRIPTOR_SYSTEM,
+          user: userPrompt(group, known),
+          schema: DescriptorBatch,
+          effort: "low",
+          maxTokens: Math.min(12000, 1000 + 700 * group.length),
+        });
+        for (const d of res.tracks) {
+          const idx = parseInt(d.ref.replace(/\D/g, ""), 10) - 1;
+          const card = group[idx];
+          if (!card) continue;
+          const desc = toDescriptors(d);
+          out.set(card.id, desc);
+          rememberFreeTags(desc.free_tags ?? []);
+        }
+      } catch (e) {
+        firstError ??= e;
       }
-    }),
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, groups.length) }, worker));
+  if (!out.size && firstError) throw firstError;
   return out;
 }
 
