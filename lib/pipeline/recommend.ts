@@ -529,7 +529,8 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     if (targetVector) nowScalars.discovery = discoveryOf(targetVector, clusters);
     settings = withTargetScalars(settings, nowScalars);
     seeds = recent.slice(0, 10);
-    targetWeight = 0.6;
+    // Mesmo peso do "tipo essa música": o pedido é o mesmo (continue nesse clima).
+    targetWeight = 0.7;
     explorationScale = 0.8;
     modeText = `Continuar a vibe de agora: o que eu ouvi nas últimas horas (${recent
       .slice(0, 6)
