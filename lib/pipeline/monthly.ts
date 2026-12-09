@@ -24,7 +24,7 @@ export type MonthData = {
 };
 
 const LIKED = ["thumb_up", "swipe_right", "save", "like_later"];
-const PLAYED = ["complete", "partial", "brief", "skip", "swipe_right", "swipe_left"];
+const PLAYED = ["complete", "preview_complete", "partial", "brief", "skip", "swipe_right", "swipe_left"];
 
 export const monthOf = (day = packDay()) => day.slice(0, 7);
 export function prevMonth(m: string): string {

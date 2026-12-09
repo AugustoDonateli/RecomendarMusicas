@@ -8,6 +8,11 @@ import { holdoutEval } from "@/lib/eval/holdout";
 import { VECTOR_DIM, VECTOR_VERSION } from "@/lib/features/trackVector";
 import { getLibrary } from "@/lib/pipeline/learning";
 import { getCalibration } from "@/lib/pipeline/recommend";
+import { PLAYED_SIGNALS } from "@/lib/pipeline/signals";
+import { loadLab } from "@/lib/pipeline/learning";
+import { ARM_LABELS, experimentReport } from "@/lib/reco/experiments";
+import { combinerReady, loadCombiner, MIN_TRAINING } from "@/lib/reco/combiner";
+import { FACTOR_KEYS, FACTOR_LABELS, MANUAL_WEIGHTS } from "@/lib/reco/rank";
 
 export const maxDuration = 60;
 
@@ -44,8 +49,8 @@ export const GET = route(async (req: NextRequest) => {
     const s = weeks.get(w) ?? { total: 0, played: 0, complete: 0, skip: 0, saved: 0, later: 0, thumbsUp: 0, thumbsDown: 0 };
     const t = byRec.get(r.id) ?? new Set<string>();
     s.total++;
-    if (["complete", "partial", "brief", "skip"].some((x) => t.has(x))) s.played++;
-    if (t.has("complete")) s.complete++;
+    if (PLAYED_SIGNALS.some((x) => t.has(x))) s.played++;
+    if (t.has("complete") || t.has("preview_complete")) s.complete++;
     if (t.has("skip")) s.skip++;
     if (t.has("save") || t.has("like_later")) s.saved++;
     if (t.has("listen_later") || t.has("listen_repeat")) s.later++;
@@ -73,7 +78,23 @@ export const GET = route(async (req: NextRequest) => {
 
   const cost = must(await db().from("llm_usage").select("cost_usd").eq("user_id", uid).gte("created_at", new Date(Date.now() - 30 * 86400000).toISOString()).limit(10000), "ler custos") as { cost_usd: number }[];
 
+  // Experimentos (de todo mundo junto), laboratório do seu modelo e o combinador de pesos.
+  const [experiments, lab, combiner] = await Promise.all([experimentReport().catch(() => []), loadLab(uid).catch(() => null), loadCombiner().catch(() => null)]);
+
   return {
+    experiments: experiments.map((e) => ({ ...e, labels: e.arms.map((a) => ARM_LABELS[a] ?? a) })),
+    lab,
+    combiner: combiner
+      ? {
+          ready: combinerReady(combiner),
+          n: combiner.n,
+          positives: combiner.positives,
+          negatives: combiner.negatives,
+          minTraining: MIN_TRAINING,
+          trainedAt: combiner.trainedAt,
+          factors: FACTOR_KEYS.map((k) => ({ key: k, label: FACTOR_LABELS[k], manual: MANUAL_WEIGHTS[k], learned: combiner.weights[k], sd: combiner.sd[k] })),
+        }
+      : null,
     weeks: [...weeks.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([week, s]) => ({
       week,
       ...s,

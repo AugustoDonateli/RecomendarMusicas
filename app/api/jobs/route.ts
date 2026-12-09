@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { HttpError, requireUser, route } from "@/lib/api";
 import { getJob, latestJob, publicJob, type JobKind } from "@/lib/jobs";
 
-const KINDS: JobKind[] = ["import", "recommend", "recommend_swipe"];
+const KINDS: JobKind[] = ["import", "recommend", "recommend_swipe", "lab"];
 
 /** Acompanha um trabalho: ?id=… (um específico) ou ?kind=… (o mais recente daquele tipo). */
 export const GET = route(async (req: NextRequest) => {

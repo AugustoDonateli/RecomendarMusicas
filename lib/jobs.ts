@@ -10,7 +10,7 @@ import { after } from "next/server";
 import { db, must } from "@/lib/db/supabase";
 import { SpotifyError } from "@/lib/spotify/client";
 
-export type JobKind = "import" | "recommend" | "recommend_swipe";
+export type JobKind = "import" | "recommend" | "recommend_swipe" | "lab";
 export type JobStatus = "running" | "done" | "error";
 export type JobProgress = { message: string; pct: number } & Record<string, unknown>;
 

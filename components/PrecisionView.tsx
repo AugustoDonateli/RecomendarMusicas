@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CalibrationChart, type Bucket } from "@/components/Charts";
 import { getJson } from "@/components/client";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { CountUp } from "@/components/story/Story";
+import { CombinerSection, Experiments, LabSection, type Combiner, type Experiment, type Lab } from "@/components/PrecisionExtras";
 
 type Week = {
   week: string;
@@ -28,6 +29,9 @@ type Data = {
   aiMonth: number;
   aiLimit: number;
   totals: { recommendations: number; signals: number };
+  experiments: Experiment[];
+  lab: Lab | null;
+  combiner: Combiner | null;
 };
 
 const pct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
@@ -47,11 +51,12 @@ function Cell({ v }: { v: number | null }) {
 export function PrecisionView() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const load = useCallback(() => {
     getJson<Data>("/api/precision")
       .then(setData)
       .catch((e) => setError(e.message));
   }, []);
+  useEffect(load, [load]);
   useBackdrop({ mix: [0, 0.55, 0], energy: 0.35, speed: 0.7 });
 
   if (error)
@@ -156,6 +161,10 @@ export function PrecisionView() {
           <CalibrationChart buckets={data.calibration} />
         </div>
       </section>
+
+      <Experiments list={data.experiments ?? []} />
+      <LabSection lab={data.lab} onDone={load} />
+      <CombinerSection c={data.combiner} />
 
       <p className="mt-10 text-xs font-semibold text-white/40">
         IA neste mês: US$ {data.aiMonth.toFixed(2)} de US$ {data.aiLimit.toFixed(2)} (teto mensal; chegou nele, a IA descansa até o mês virar e o site segue sem ela).

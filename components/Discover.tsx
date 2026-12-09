@@ -10,7 +10,8 @@ import { startRec } from "@/components/progress/Engine";
 import { Ring } from "@/components/progress/ProgressUi";
 import { fmtEta, useProgress, type RecResult } from "@/components/progress/store";
 import { SpotifyPlayer, type ListenResult, type NowPlaying } from "@/components/SpotifyPlayer";
-import { listenSignal } from "@/lib/pipeline/signals";
+import { SciencePanel, ScoreLine, TraitChips, type ScoreData, type Trait } from "@/components/DiscoverExtras";
+import { isPreviewLength, listenSignal } from "@/lib/pipeline/signals";
 
 type RecItem = {
   recommendationId: string;
@@ -24,8 +25,10 @@ type RecItem = {
   reason: string;
   hypothesis: { id: string; statement: string } | null;
   clusterName: string | null;
+  traits?: Trait[];
 };
-type Mode = "style" | "track" | "playlist" | "random" | "surprise";
+type Mode = "style" | "track" | "playlist" | "random" | "surprise" | "journey" | "now";
+type ListMeta = { experiment: { name: string; arms: [string, string] } | null; journey: { from: string; to: string | null } | null };
 type Pattern = {
   kind: "playlist" | "lado";
   name: string;
@@ -47,6 +50,8 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: "playlist", label: "Completar playlist", hint: "Faixas que caberiam naturalmente numa playlist sua." },
   { id: "random", label: "Aleatório", hint: "Você escolhe o quão longe do seu gosto." },
   { id: "surprise", label: "Surpreenda-me", hint: "Apostas que testam as hipóteses sobre o seu gosto." },
+  { id: "journey", label: "Viagem", hint: "Uma lista que sai de um lado seu e chega em outro, música a música." },
+  { id: "now", label: "Vibe de agora", hint: "Continua o clima do que você ouviu nas últimas horas." },
 ];
 
 const send = (type: string, trackId: string, recommendationId?: string | null, meta?: Record<string, unknown>) =>
@@ -61,6 +66,12 @@ export function Discover() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [seedTrack, setSeedTrack] = useState<SearchHit | null>(null);
+  const [fromId, setFromId] = useState<string | null>(null);
+  const [toId, setToId] = useState<string>("fora");
+  const [steers, setSteers] = useState<Record<string, 1 | -1>>({});
+  const [steerNote, setSteerNote] = useState<string | null>(null);
+  const [score, setScore] = useState<ScoreData | null>(null);
+  const [meta, setMeta] = useState<ListMeta>({ experiment: null, journey: null });
 
   const [items, setItems] = useState<RecItem[]>([]);
   const [note, setNote] = useState<string | null>(null);
@@ -92,7 +103,17 @@ export function Discover() {
     itemsRef.current = items;
   }, [feedback, items]);
 
+  const loadScore = useCallback(() => {
+    getJson<ScoreData>("/api/score")
+      .then(setScore)
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
+    loadScore();
+    getJson<{ steers: { key: string; dir: 1 | -1 }[] }>("/api/steer")
+      .then((r) => setSteers(Object.fromEntries(r.steers.map((x) => [x.key, x.dir]))))
+      .catch(() => {});
     getJson<Me>("/api/me")
       .then((m) => {
         setMe(m);
@@ -105,27 +126,30 @@ export function Discover() {
         }
       })
       .catch((e) => setError(e.message));
-    getJson<{ items?: RecItem[]; batch: { note: string | null; pattern?: Pattern | null } | null }>("/api/recommend")
+    getJson<{ items?: RecItem[]; batch: ({ note: string | null; pattern?: Pattern | null } & Partial<ListMeta>) | null }>("/api/recommend")
       .then((r) => {
         if (r.items?.length) {
           setItems(r.items);
           setNote(r.batch?.note ?? null);
           setPattern(r.batch?.pattern ?? null);
+          setMeta({ experiment: r.batch?.experiment ?? null, journey: r.batch?.journey ?? null });
           setSelected(new Set(r.items.map((i) => i.recommendationId)));
           setPlaylistName(`Descobertas · ${new Date().toLocaleDateString("pt-BR")}`);
         }
       })
       .catch(() => {});
-  }, []);
+  }, [loadScore]);
 
   const applyResult = useCallback((r: RecResult) => {
     const list = (r.items ?? []) as RecItem[];
     setItems(list);
     setNote((r.note as string | null) ?? null);
     setPattern((r.pattern as Pattern | null) ?? null);
+    setMeta({ experiment: (r.experiment as ListMeta["experiment"]) ?? null, journey: (r.journey as ListMeta["journey"]) ?? null });
     setFeedback({});
     setSelected(new Set(list.map((i) => i.recommendationId)));
-  }, []);
+    loadScore();
+  }, [loadScore]);
 
   // Terminou uma lista (aqui ou enquanto você estava em outra página): mostra.
   if (rec?.status === "done" && rec.result && rec.id !== shownJob) {
@@ -183,8 +207,14 @@ export function Discover() {
     }
     if (mode === "playlist") body.playlistId = playlistId;
     if (mode === "random") body.distance = distance;
+    if (mode === "journey") {
+      body.fromClusterId = fromId ?? me?.clusters[0]?.id ?? null;
+      body.toClusterId = toId;
+    }
     const label = MODES.find((x) => x.id === mode)?.label ?? "Descobertas";
-    setPendingName(`${mode === "track" && seedTrack ? `Tipo “${seedTrack.name}”` : label} · ${new Date().toLocaleDateString("pt-BR")}`);
+    const nameOf = (id: string | null) => me?.clusters.find((c) => c.id === id)?.name;
+    const journeyName = `Viagem: ${nameOf(fromId ?? me?.clusters[0]?.id ?? null) ?? "meu gosto"} → ${toId === "fora" ? "fora da bolha" : (nameOf(toId) ?? "?")}`;
+    setPendingName(`${mode === "track" && seedTrack ? `Tipo “${seedTrack.name}”` : mode === "journey" ? journeyName : label} · ${new Date().toLocaleDateString("pt-BR")}`);
     try {
       await startRec(body);
     } catch (e) {
@@ -201,8 +231,9 @@ export function Discover() {
 
   const onListen = useCallback((r: ListenResult) => {
     if (r.listenedMs < 2000 && !r.ended) return; // trocou rápido demais: não conta
-    const type = r.ended ? "complete" : listenSignal(r.listenedMs, r.durationMs);
-    send(type, r.trackId, r.recommendationId, { listenedMs: r.listenedMs, durationMs: r.durationMs, preview: r.durationMs > 0 && r.durationMs <= 31000 });
+    const preview = isPreviewLength(r.durationMs);
+    const type = r.ended ? (preview ? "preview_complete" : "complete") : listenSignal(r.listenedMs, r.durationMs);
+    send(type, r.trackId, r.recommendationId, { listenedMs: r.listenedMs, durationMs: r.durationMs, preview });
   }, []);
 
   const playNext = useCallback(() => {
@@ -230,6 +261,26 @@ export function Discover() {
     if (feedback[it.recommendationId]?.known) return;
     setFb(it.recommendationId, { known: true });
     send("known", it.trackId, it.recommendationId);
+  };
+
+  // "Mais disso / menos disso" num motivo: o modelo aprende na hora; clicar de novo desfaz.
+  const steer = async (t: Trait, dir: 1 | -1) => {
+    const undo = steers[t.key] === dir;
+    setSteers((m) => {
+      const n = { ...m };
+      if (undo) delete n[t.key];
+      else n[t.key] = dir;
+      return n;
+    });
+    setSteerNote(undo ? `Desfeito: ${t.label} volta ao normal.` : `Anotado: ${dir === 1 ? "mais" : "menos"} ${t.label} nas próximas listas.`);
+    try {
+      const r = undo
+        ? await fetch(`/api/steer?key=${encodeURIComponent(t.key)}`, { method: "DELETE" }).then((x) => x.json() as Promise<{ steers: { key: string; dir: 1 | -1 }[] }>)
+        : await sendJson<{ steers: { key: string; dir: 1 | -1 }[] }>("/api/steer", { key: t.key, dir });
+      if (r?.steers) setSteers(Object.fromEntries(r.steers.map((x) => [x.key, x.dir])));
+    } catch (e) {
+      setSteerNote(`Não deu pra salvar: ${(e as Error).message}`);
+    }
   };
 
   const save = async () => {
@@ -277,6 +328,7 @@ export function Discover() {
         <p className="kicker text-lilac text-lg">Descobrir</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,5.4vw,4.6rem)]">O que a gente ouve hoje?</h1>
         <p className="mt-3 max-w-2xl text-white/70">Cada lista aprende com a anterior. Ouça, pule, salve: o site percebe.</p>
+        <ScoreLine s={score} />
         {/* No celular o aviso de baixo fica fora da tela: um resumo aqui em cima evita tocar em modos que ainda não andam. */}
         {preparing && (
           <a href="#gerar" className="mt-5 flex items-center gap-3 rounded-2xl border border-lilac/30 bg-lilac/10 p-3 text-sm md:hidden">
@@ -292,7 +344,7 @@ export function Discover() {
       </header>
 
       <section className="rise d1 mt-10" aria-label="Como descobrir">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" role="tablist" aria-label="Modo">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" role="tablist" aria-label="Modo">
           {MODES.map((m, i) => {
             const on = mode === m.id;
             return (
@@ -418,6 +470,46 @@ export function Discover() {
             )}
 
             {mode === "surprise" && <p className="text-sm text-white/60">Só apostas: músicas escolhidas pra confirmar ou derrubar as hipóteses sobre o seu gosto.</p>}
+
+            {mode === "journey" &&
+              (me && me.clusters.length > 0 ? (
+                <div className="grid gap-5 md:grid-cols-2">
+                  <div>
+                    <p className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-white/45">Saindo de</p>
+                    <div className="flex flex-wrap gap-2">
+                      {me.clusters.map((c) => (
+                        <button key={c.id} className="chip" aria-pressed={(fromId ?? me.clusters[0].id) === c.id} onClick={() => (setFromId(c.id), toId === c.id && setToId("fora"))} title={c.label}>
+                          {c.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-white/45">Chegando em</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button className="chip" aria-pressed={toId === "fora"} onClick={() => setToId("fora")}>
+                        Fora da bolha
+                      </button>
+                      {me.clusters
+                        .filter((c) => c.id !== (fromId ?? me.clusters[0].id))
+                        .map((c) => (
+                          <button key={c.id} className="chip" aria-pressed={toId === c.id} onClick={() => setToId(c.id)} title={c.label}>
+                            {c.name}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-white/45 md:col-span-2">A ordem é a viagem: cada música fica um passo mais perto do destino. Bom pra ouvir do começo ao fim.</p>
+                </div>
+              ) : (
+                <p className="text-sm text-white/60">A viagem precisa dos seus lados musicais: eles aparecem quando o seu modelo fica pronto.</p>
+              ))}
+
+            {mode === "now" && (
+              <p className="max-w-2xl text-sm text-white/60">
+                Lê o que você ouviu no Spotify nas últimas 3 horas (e o que está tocando agora) e continua no mesmo clima, só com músicas novas pra você.
+              </p>
+            )}
           </div>
 
           {preparing ? (
@@ -475,10 +567,21 @@ export function Discover() {
       )}
 
       {items.length > 0 && (
-        <div className="mt-12 flex items-end justify-between gap-4">
-          <h2 className="kicker text-lilac text-xl">Sua lista</h2>
+        <div className="mt-12 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+          <h2 className="kicker text-lilac text-xl">{meta.journey ? `Viagem: ${meta.journey.from} → ${meta.journey.to ?? "fora da bolha"}` : "Sua lista"}</h2>
           <span className="text-xs font-semibold text-white/45">{items.length} músicas · % = chance de você curtir</span>
+          {meta.experiment && (
+            <p className="basis-full text-xs text-white/45" data-testid="experiment-note">
+              Esta lista mistura duas formas de escolher ({meta.experiment.name === "ia_vs_modelo" ? "a IA e o modelo" : "pesos aprendidos e pesos fixos"}) pra medir qual acerta mais com você. O placar fica em Precisão.
+            </p>
+          )}
+          {items.some((i) => i.traits?.length) && <p className="basis-full text-xs text-white/45">Toque em + ou − num motivo pra pedir mais ou menos daquilo.</p>}
         </div>
+      )}
+      {steerNote && (
+        <p role="status" className="mt-3 text-sm font-semibold text-lilac" data-testid="steer-note">
+          {steerNote}
+        </p>
       )}
 
       <ol className="mt-3">
@@ -531,6 +634,7 @@ export function Discover() {
               {/* o porquê: no celular, ocupa também o espaço embaixo da porcentagem */}
               <div className="min-w-0 [grid-area:more]">
                 <p className="mt-2 text-sm leading-relaxed text-white/80">{it.reason}</p>
+                <TraitChips traits={it.traits ?? []} steers={steers} onSteer={steer} />
                 {(it.clusterName || it.hypothesis || f.known) && (
                   <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
                     {it.clusterName && <span className="rounded-full border border-white/15 px-2.5 py-1 font-semibold text-white/70">{it.clusterName}</span>}
@@ -572,6 +676,8 @@ export function Discover() {
           );
         })}
       </ol>
+
+      <SciencePanel s={score} />
 
       {items.length === 0 && !busy && (
         <div className="rise d3 mt-20 text-center">

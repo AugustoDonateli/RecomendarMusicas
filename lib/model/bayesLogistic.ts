@@ -101,7 +101,7 @@ function logLoss(prior: Posterior, w: number[], obs: { x: ArrayLike<number>; y: 
  * como prior. Usa Newton completo (convexo, converge em poucas iterações) e
  * guarda a variância MARGINAL de cada peso (diag da inversa da Hessiana).
  */
-export function fit(prior: Posterior, data: Observation[], iterations = 25): Posterior {
+export function fit(prior: Posterior, data: Observation[], iterations = 25, opts: { init?: number[]; skipVariance?: boolean } = {}): Posterior {
   const n = prior.mean.length;
   const obs = data
     .filter((d) => d.signal !== 0)
@@ -124,7 +124,8 @@ export function fit(prior: Posterior, data: Observation[], iterations = 25): Pos
     return h;
   };
 
-  let w = prior.mean.slice();
+  // Partir de uma solução parecida (ex.: o mesmo modelo com outro freio) poupa iterações; o ótimo é o mesmo.
+  let w = (opts.init && opts.init.length === n ? opts.init : prior.mean).slice();
   let loss = logLoss(prior, w, obs);
   for (let it = 0; it < iterations; it++) {
     const g = new Array(n);
@@ -158,8 +159,9 @@ export function fit(prior: Posterior, data: Observation[], iterations = 25): Pos
     if (maxStep < 1e-6 || improved < 1e-9) break;
   }
 
-  const h = hessian(w);
   const precision = prior.precision.slice();
+  if (opts.skipVariance) return { mean: w, precision };
+  const h = hessian(w);
   if (cholesky(h, n)) {
     for (let i = 0; i < n; i++) {
       const e = new Array(n).fill(0);

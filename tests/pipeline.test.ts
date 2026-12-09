@@ -15,8 +15,9 @@ describe("sinais de escuta", () => {
     expect(listenSignal(90_000, 200_000)).toBe("partial");
     expect(listenSignal(8_000, 200_000)).toBe("skip");
     expect(listenSignal(25_000, 200_000)).toBe("brief");
-    // prévia de 30 s ouvida inteira conta como completa
-    expect(listenSignal(29_000, 30_000)).toBe("complete");
+    // prévia de 30 s ouvida inteira: sinal bom, mas mais fraco que a faixa inteira
+    expect(listenSignal(29_000, 30_000)).toBe("preview_complete");
+    expect(SIGNAL_WEIGHTS.preview_complete).toBeLessThan(SIGNAL_WEIGHTS.complete);
   });
 
   it("pesos têm o sinal certo", () => {

@@ -12,11 +12,15 @@ import { rerank } from "@/lib/ai/rerank";
 import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
 import { db, must, toReal } from "@/lib/db/supabase";
 import { getArtistRows, getCards, getTrackRows, getVectors, patchFeatures, patchFeaturesMany, refreshVectors, type TrackRow } from "@/lib/db/catalog";
+import { combinerReady, loadCombiner, type CombinerState } from "@/lib/reco/combiner";
+import { teamDraft } from "@/lib/reco/interleave";
+import { traitsFor, type Trait } from "@/lib/model/steer";
+import { nowListening } from "@/lib/spotify/now";
 import { relatedArtists, searchArtistId } from "@/lib/enrich/deezer";
 import { artistTopTracks, communitySource, similarArtistsFor, similarTracksFor, tagTopTracks, type SimilarArtist } from "@/lib/enrich/community";
 import { enrichNow } from "@/lib/enrich/queue";
-import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, isHiddenFeature, trackScalars } from "@/lib/features/trackVector";
-import { freeTagContributions, freeTagsOf, type FreeTag } from "@/lib/features/freeTags";
+import { FEATURE_LABELS, FEATURE_SEGMENT, SEGMENT_OFFSET, cosine, trackScalars } from "@/lib/features/trackVector";
+import { freeTagsOf, type FreeTag } from "@/lib/features/freeTags";
 import { VOCAB } from "@/lib/features/vocabulary";
 import { backgroundVectors, lookalikeVectors, presenceOf } from "@/lib/model/background";
 import { nearestCluster, type Cluster } from "@/lib/model/clusters";
@@ -27,16 +31,17 @@ import { ensureModel, getLibrary, getSettings, knownTrackIds, type LibraryItem }
 import { filterCandidates } from "@/lib/reco/filter";
 import { mmrSelect } from "@/lib/reco/mmr";
 import { patternTags } from "@/lib/reco/patternTags";
-import { discoveryOf, rankCandidates, type RankContext } from "@/lib/reco/rank";
+import { byCombiner, discoveryOf, rankCandidates, type RankContext } from "@/lib/reco/rank";
 import type { Candidate } from "@/lib/reco/types";
 import { calibrate, type CalibrationBucket } from "@/lib/reco/calibration";
+import { snapshotListeners } from "@/lib/pipeline/risers";
 import { resolveTracks } from "@/lib/spotify/search";
 import { SCALAR_KEYS, type Scalars, type TrackCard } from "@/lib/types";
 import { mulberry32, type Rng } from "@/lib/util/random";
 import { clamp, normalizeArtist, trackKey } from "@/lib/util/text";
 import type { Dossier } from "@/lib/ai/dossier";
 
-export type RecommendMode = "style" | "track" | "playlist" | "random" | "surprise";
+export type RecommendMode = "style" | "track" | "playlist" | "random" | "surprise" | "journey" | "now";
 
 export type RecommendRequest = {
   mode: RecommendMode;
@@ -44,6 +49,9 @@ export type RecommendRequest = {
   trackId?: string | null;
   playlistId?: string | null;
   distance?: number | null; // 1..10 (modo aleatório)
+  /** Viagem: de qual lado sai e para qual vai ("fora" ou vazio = para fora da bolha). */
+  fromClusterId?: string | null;
+  toClusterId?: string | null;
   count?: number;
   /** Quem pediu, quando não é a tela Descobrir (a lista não aparece lá como "a última"). */
   origin?: "weekly" | "pack" | "swipe";
@@ -63,6 +71,8 @@ export type RecItem = {
   clusterName: string | null;
   sources: string[];
   scalars: Scalars;
+  /** Os motivos clicáveis ("mais disso / menos disso"). */
+  traits: Trait[];
 };
 
 /** O padrão que o site encontrou numa playlist (ou num dos seus lados), para mostrar na tela. */
@@ -79,7 +89,9 @@ export type PatternInfo = {
   confidence: number | null;
 };
 
-export type RecommendResult = { batchId: string; items: RecItem[]; note: string | null; stats: Record<string, number>; pattern: PatternInfo | null };
+/** Qual experimento esta lista fez (quem escolheu cada faixa fica em `recommendations.arm`). */
+export type ExperimentInfo = { name: "ia_vs_modelo" | "combinador_vs_manual"; arms: [string, string] } | null;
+export type RecommendResult = { batchId: string; items: RecItem[]; note: string | null; stats: Record<string, number>; pattern: PatternInfo | null; experiment: ExperimentInfo; journey: { from: string; to: string | null } | null };
 export type Progress = (message: string, pct: number) => void;
 
 type Raw = {
@@ -299,22 +311,74 @@ function focusText(f: SetFocus): string {
 
 /** Por que o modelo gostou: as características que mais somaram para esta faixa. */
 function modelReason(c: Candidate, mean: number[]): string {
-  const features = c.vector
-    .map((x, i) => ({ v: x * mean[i], label: FEATURE_LABELS[i].toLowerCase(), i }))
-    // (o som é centrado em 0: "som brilhante" só vale como motivo se a faixa é brilhante mesmo)
-    .filter((d) => d.v > 0 && !isHiddenFeature(d.i) && (FEATURE_SEGMENT[d.i] !== "sound" || c.vector[d.i] > 0));
-  // As marcas livres contam pela marca inteira ("“letra sobre saudade”"), não pelas casas do vetor.
-  const tags = freeTagContributions(c.card, mean, SEGMENT_OFFSET.free)
-    .filter((t) => t.v > 0)
-    .map((t) => ({ v: t.v, label: `“${t.label}”` }));
-  const contrib = [...features, ...tags]
-    .sort((a, b) => b.v - a.v)
-    .slice(0, 2)
-    .map((d) => d.label);
+  const contrib = traitsFor(c.card, c.vector, mean, 2).map((t) => t.label);
   const traits = contrib.length ? `tem ${contrib.join(" e ")}, que pesam muito no seu gosto` : "combina com o seu perfil";
   if (c.why) return c.why;
   if (c.seed) return `${c.seed}; ${traits}.`;
   return `${traits[0].toUpperCase()}${traits.slice(1)}.`;
+}
+
+/**
+ * Qual experimento esta lista faz. A IA só é chamada quando ela é um dos lados (o outro experimento
+ * sai mais barato). Enquanto o combinador não tem resultados suficientes, ele seria igual ao manual.
+ */
+export function chooseExperiment(o: { ai: boolean; combiner: boolean; mode: RecommendMode; rng: Rng }): ExperimentInfo {
+  if (o.mode === "surprise" || o.mode === "journey") return null; // surpresa = hipóteses (IA); viagem = ordem própria
+  const options: NonNullable<ExperimentInfo>[] = [];
+  if (o.ai) options.push({ name: "ia_vs_modelo", arms: ["ia", "modelo"] });
+  if (o.combiner) options.push({ name: "combinador_vs_manual", arms: ["combinador", "manual"] });
+  if (!options.length) return null;
+  return options[Math.floor(o.rng() * options.length)];
+}
+
+const vecMean = (vs: number[][]) => (vs.length ? vs[0].map((_, i) => vs.reduce((s, v) => s + v[i], 0) / vs.length) : null);
+
+/**
+ * A viagem: as faixas são distribuídas ao longo do caminho de A até B (cada etapa pega a melhor
+ * faixa que fica perto daquele ponto do caminho) e a lista sai na ordem do caminho.
+ */
+const unit = (v: number[]) => {
+  const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
+  return v.map((x) => x / n);
+};
+
+export function journeyOrder(ranked: Candidate[], fromRaw: number[], toRaw: number[], count: number, maxPerArtist: number): { c: Candidate; t: number }[] {
+  // Tudo na esfera unitária (os centros dos lados já são normalizados).
+  const from = unit(fromRaw);
+  const to = unit(toRaw);
+  const d = to.map((x, i) => x - from[i]);
+  const dd = d.reduce((s, x) => s + x * x, 0) || 1;
+  const items = ranked.map((c) => {
+    const u = unit(c.vector);
+    const t = clamp(u.reduce((s, x, i) => s + (x - from[i]) * d[i], 0) / dd);
+    const point = from.map((x, i) => x + t * d[i]);
+    return { c, t, s: (c.finalScore ?? 0) * (0.35 + 0.65 * clamp(cosine(c.vector, point))) };
+  });
+  const perArtist = new Map<string, number>();
+  const used = new Set<string>();
+  const take = (it: (typeof items)[number]) => {
+    const a = normalizeArtist(it.c.artists[0] ?? "");
+    if ((perArtist.get(a) ?? 0) >= maxPerArtist || used.has(it.c.trackId)) return false;
+    perArtist.set(a, (perArtist.get(a) ?? 0) + 1);
+    used.add(it.c.trackId);
+    return true;
+  };
+  const out: { c: Candidate; t: number }[] = [];
+  for (let b = 0; b < count; b++) {
+    const lo = b / count;
+    const hi = (b + 1) / count;
+    const best = items.filter((it) => it.t >= lo && (it.t < hi || (b === count - 1 && it.t <= 1))).sort((x, y) => y.s - x.s);
+    for (const it of best) if (take(it)) {
+      out.push(it);
+      break;
+    }
+  }
+  // Etapas sem faixa: completa com as melhores que sobraram (e reordena pelo caminho).
+  for (const it of items.slice().sort((x, y) => y.s - x.s)) {
+    if (out.length >= count) break;
+    if (take(it)) out.push(it);
+  }
+  return out.sort((x, y) => x.t - y.t);
 }
 
 // ── O pipeline ──────────────────────────────────────────────────────
@@ -360,6 +424,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let explorationScale = 1;
   let hypothesisSlots = 2;
   let focus: SetFocus | null = null;
+  let journey: { from: Cluster; to: Cluster | null } | null = null;
   const excludeIds = new Set<string>();
   const pickSeeds = (items: LibraryItem[], k: number) => weightedSample(items, (l) => l.affinity, k, rng).map((l) => libRows.get(l.trackId)).filter((t): t is TrackRow => !!t);
 
@@ -426,6 +491,46 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     seeds = pickSeeds(library, 10);
     explorationScale = 1 + d / 4;
     modeText = `Aleatório controlado: distância ${d}/10 do gosto atual (1 = bem perto, 10 = bem longe da bolha, mas ainda com chance real de agradar).`;
+  } else if (req.mode === "journey") {
+    // Viagem: de um lado seu até outro (ou para fora da bolha), uma música puxando a outra.
+    const from = clusters.find((c) => c.id === req.fromClusterId) ?? [...clusters].sort((a, b) => b.weight - a.weight)[0];
+    if (!from) throw new Error("Seu modelo ainda não tem lados. Tente de novo quando a análise terminar.");
+    const to = req.toClusterId && req.toClusterId !== "fora" ? (clusters.find((c) => c.id === req.toClusterId && c.id !== from.id) ?? null) : null;
+    journey = { from, to };
+    const top = [...library].sort((a, b) => b.affinity - a.affinity).slice(0, 600);
+    const vecs = await getVectors(top.map((l) => l.trackId));
+    const side = (c: Cluster) => top.filter((l) => vecs.has(l.trackId) && nearestCluster(vecs.get(l.trackId)!, clusters).id === c.id);
+    seeds = [...pickSeeds(side(from).length >= 3 ? side(from) : library, to ? 7 : 9), ...(to ? pickSeeds(side(to).length >= 3 ? side(to) : library, 7) : [])];
+    if (!to) settings = setScalar(settings, "discovery", { value: Math.max(0.6, effectiveScalars(settings).discovery), mode: "locked" });
+    explorationScale = to ? 1.1 : 1.6;
+    hypothesisSlots = 0;
+    const fromName = from.name ?? from.label;
+    modeText = to
+      ? `Viagem do meu lado "${fromName}" até o lado "${to.name ?? to.label}": faixas que fazem a transição aos poucos, do primeiro clima para o segundo, uma puxando a outra. Inclua faixas-ponte, que tenham um pé em cada lado.`
+      : `Viagem do meu lado "${fromName}" para fora da bolha: começa familiar e vai se afastando aos poucos para estilos vizinhos que eu ainda não ouço, sempre com um motivo forte para agradar.`;
+  } else if (req.mode === "now") {
+    // A vibe de agora: o que está tocando e o que tocou nas últimas horas.
+    progress("Vendo o que você está ouvindo agora…", 6);
+    const recent = await nowListening(userId);
+    if (!recent.length) throw new Error("Não achei nada tocando agora nem nas últimas 3 horas no seu Spotify. Dá play em alguma coisa e tenta de novo.");
+    const ids = recent.map((t) => t.spotify_id);
+    ids.forEach((id) => excludeIds.add(id));
+    recent.forEach((t) => knownKeys.add(trackKey(t.artist_names[0] ?? "", t.name)));
+    await enrichNow(ids, 8000);
+    const vecs = await refreshVectors(ids);
+    // As mais recentes pesam mais (a de agora vale o dobro da de 3 horas atrás).
+    const weighted = ids.flatMap((id, i) => (vecs.has(id) ? [vecs.get(id)!.map((x) => x * (1 - i / (ids.length * 2)))] : []));
+    targetVector = vecMean(weighted);
+    const nowScalars = await averageScalars(ids);
+    if (targetVector) nowScalars.discovery = discoveryOf(targetVector, clusters);
+    settings = withTargetScalars(settings, nowScalars);
+    seeds = recent.slice(0, 10);
+    targetWeight = 0.6;
+    explorationScale = 0.8;
+    modeText = `Continuar a vibe de agora: o que eu ouvi nas últimas horas (${recent
+      .slice(0, 6)
+      .map((t) => `${t.artist_names[0]} – ${t.name}`)
+      .join("; ")}). Mesma energia, clima e cena, sem repetir essas.`;
   } else if (req.mode === "surprise") {
     settings = setScalar(settings, "discovery", { value: Math.max(0.55, effectiveScalars(settings).discovery), mode: "locked" });
     seeds = pickSeeds(library, 6);
@@ -517,7 +622,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     }
     let ranked = [...agg.values()].sort((a, b) => b.score - a.score);
     // Distância maior: segundo salto no grafo de artistas.
-    if (req.mode === "random" && (req.distance ?? 5) >= 5) {
+    if ((req.mode === "random" && (req.distance ?? 5) >= 5) || (journey && !journey.to)) {
       const hop = ranked.slice(3, 9);
       const second = await cachedSimilarArtists(hop.map((h) => ({ name: h.name, mbid: h.mbid })));
       second.forEach((list, i) => list.slice(5, 15).forEach((a) => {
@@ -545,7 +650,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   })();
 
   const tagTask = (async () => {
-    if (!(req.mode === "random" && (req.distance ?? 5) >= 7) && req.mode !== "surprise") return;
+    if (!(req.mode === "random" && (req.distance ?? 5) >= 7) && req.mode !== "surprise" && !(journey && !journey.to)) return;
     // Tags vizinhas, mas não as centrais do seu gosto.
     const weights = model.posterior.mean.map((m, i) => ({ i, m })).filter((d) => FEATURE_SEGMENT[d.i] === "tags");
     const mid = weights.sort((a, b) => b.m - a.m).slice(6, 20);
@@ -566,7 +671,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
         knownArtists,
         knownSample: sample,
         count: req.mode === "surprise" ? 40 : 25,
-        focused: Boolean(focus || targetClusterId || req.mode === "track" || req.mode === "playlist"),
+        focused: Boolean(focus || targetClusterId || req.mode === "track" || req.mode === "playlist" || req.mode === "now" || journey),
       }),
       [],
     );
@@ -661,6 +766,9 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   ) as { track_id: string }[];
   const negVecs = [...(await getVectors([...new Set(negIds.map((n) => n.track_id))])).values()];
   const negativeCentroid = negVecs.length >= 3 ? negVecs[0].map((_, i) => negVecs.reduce((s, v) => s + v[i], 0) / negVecs.length) : null;
+  // O combinador (pesos aprendidos com os resultados de todo mundo): só entra quando já sabe algo.
+  const combiner: CombinerState | null = await safe(loadCombiner(), null);
+  const combinerOn = combinerReady(combiner);
   const rankCtx = (): RankContext => ({
     posterior: model.posterior,
     settings,
@@ -672,6 +780,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     focus: focus ? { posterior: focus.profile.posterior, weight: focus.weight } : null,
     rng: mulberry32(seed),
     explorationScale,
+    combiner: combinerOn ? combiner.weights : null,
   });
   // As candidatas reais (sem rótulo) ensinam ao modelo do conjunto o que NÃO basta (ex.: só o gênero).
   if (focus) refitFocus(focus, cands);
@@ -699,58 +808,120 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   }
   const pool = mmrSelect(ranked, Math.min(45, ranked.length), { maxPerArtist: settings.maxPerArtist, lambda: 0.85 });
   stats.pool = pool.length;
+  const modelRank = new Map(pool.map((c, i) => [c.trackId, i]));
+  ranked.forEach((c, i) => modelRank.has(c.trackId) || modelRank.set(c.trackId, pool.length + i));
 
-  // ── 7) Ranking estágio 2 (Claude) ──
-  const buckets = await getCalibration(userId);
-  let picks: { c: Candidate; pct: number; reason: string; hypothesisId: string | null }[] = [];
-  let note: string | null = null;
+  type Pick = { c: Candidate; pct: number; reason: string; hypothesisId: string | null; arm: string; aiRank: number | null; step?: string };
   const testing = dossier?.hypotheses.filter((h) => h.status === "testing") ?? [];
-  if ((await aiAvailable()) && pool.length > count) {
-    timeStage("ia_escolhe");
-    progress("Escolhendo a dedo as finais e explicando cada uma…", 78);
-    try {
-      const res = await rerank({
-        userId,
-        dossier,
-        modeText: modeWithFocus(),
-        preferencesText: preferencesText(settings),
-        calibrationText: calibrationText(buckets),
-        candidateLines: pool.map((c, i) => `c${i} | ${shortCard(c)} | modelo ${Math.round((c.predicted ?? 0) * 100)}% | ${c.sources.join("+")}${c.seed ? ` (${c.seed})` : ""}${c.why ? ` [IA: ${c.why}]` : ""}${c.hypothesisId ? ` {testa ${c.hypothesisId}}` : ""}`),
-        count,
-        hypothesisSlots: testing.length ? Math.min(hypothesisSlots, testing.length * 3) : 0,
-      });
-      note = res.note;
-      const seen = new Set<string>();
-      for (const p of res.picks) {
-        const idx = Number(p.ref.replace(/^c/, ""));
-        const c = pool[idx];
-        if (!c || seen.has(c.trackId)) continue;
-        seen.add(c.trackId);
-        const hyp = p.hypothesis_id && testing.some((h) => h.id === p.hypothesis_id) ? p.hypothesis_id : null;
-        picks.push({ c, pct: clamp(p.predicted_like_pct / 100), reason: p.reason || modelReason(c, model.posterior.mean), hypothesisId: hyp });
-      }
-    } catch (e) {
-      stats.rerank_failed = 1;
-      note = `(Seleção final pela IA indisponível agora: ${(e as Error).message.slice(0, 120)})`;
+  const testingIds = new Set(testing.map((h) => h.id));
+  const modelPick = (c: Candidate, arm: string): Pick => ({
+    c,
+    pct: c.predicted ?? 0.5,
+    reason: modelReason(c, model.posterior.mean),
+    hypothesisId: c.hypothesisId && testingIds.has(c.hypothesisId) ? c.hypothesisId : null,
+    arm,
+    aiRank: null,
+  });
+  const buckets = await getCalibration(userId);
+  let picks: Pick[] = [];
+  let note: string | null = null;
+  const aiOn = await aiAvailable();
+  const experiment = journey ? null : chooseExperiment({ ai: aiOn && pool.length > count, combiner: combinerOn, mode: req.mode, rng });
+  stats.experiment = experiment ? (experiment.name === "ia_vs_modelo" ? 1 : 2) : 0;
+
+  if (journey) {
+    // ── 7) Viagem: a ordem do caminho é o produto (sem a IA reordenar). ──
+    timeStage("viagem");
+    progress("Traçando o caminho, uma música puxando a outra…", 80);
+    const fromName = journey.from.name ?? journey.from.label;
+    let toVec = journey.to?.centroid ?? null;
+    if (!toVec) {
+      // Para fora da bolha: o destino é a região das melhores candidatas mais distantes do seu gosto.
+      const far = ranked.slice(0, 80).sort((a, b) => (b.scalars.discovery ?? 0) - (a.scalars.discovery ?? 0)).slice(0, 10);
+      toVec = vecMean(far.map((c) => unit(c.vector)));
     }
-  }
-  // Sem IA (ou se ela falhar): o modelo decide sozinho, com diversidade.
-  if (picks.length < count) {
-    const have = new Set(picks.map((p) => p.c.trackId));
-    for (const c of pool) {
-      if (picks.length >= count) break;
-      if (have.has(c.trackId)) continue;
-      picks.push({ c, pct: c.predicted ?? 0.5, reason: modelReason(c, model.posterior.mean), hypothesisId: null });
+    const toName = journey.to ? (journey.to.name ?? journey.to.label) : "fora da bolha";
+    const path = toVec ? journeyOrder(ranked, journey.from.centroid, toVec, count, settings.maxPerArtist) : ranked.slice(0, count).map((c, i) => ({ c, t: i / count }));
+    picks = path.map(({ c, t }, i) => {
+      const step =
+        i === 0 ? `Ponto de partida, bem no seu lado ${fromName}` : t < 0.34 ? `Ainda no seu lado ${fromName}` : t < 0.67 ? `No meio do caminho entre ${fromName} e ${toName}` : journey!.to ? `Chegando no seu lado ${toName}` : "Já do lado de fora da bolha";
+      const p = modelPick(c, "viagem");
+      return { ...p, reason: `${step}. ${p.reason}`, step };
+    });
+  } else {
+    // ── 7) Ranking estágio 2: as políticas que competem nesta lista ──
+    let aiList: Pick[] = [];
+    const needAi = aiOn && pool.length > count && (experiment?.name === "ia_vs_modelo" || (!experiment && aiOn));
+    if (needAi) {
+      timeStage("ia_escolhe");
+      progress("Escolhendo a dedo as finais e explicando cada uma…", 78);
+      try {
+        const res = await rerank({
+          userId,
+          dossier,
+          modeText: modeWithFocus(),
+          preferencesText: preferencesText(settings),
+          calibrationText: calibrationText(buckets),
+          candidateLines: pool.map((c, i) => `c${i} | ${shortCard(c)} | modelo ${Math.round((c.predicted ?? 0) * 100)}% | ${c.sources.join("+")}${c.seed ? ` (${c.seed})` : ""}${c.why ? ` [IA: ${c.why}]` : ""}${c.hypothesisId ? ` {testa ${c.hypothesisId}}` : ""}`),
+          count,
+          hypothesisSlots: testing.length ? Math.min(hypothesisSlots, testing.length * 3) : 0,
+        });
+        note = res.note;
+        const seen = new Set<string>();
+        for (const p of res.picks) {
+          const c = pool[Number(p.ref.replace(/^c/, ""))];
+          if (!c || seen.has(c.trackId)) continue;
+          seen.add(c.trackId);
+          const hyp = p.hypothesis_id && testingIds.has(p.hypothesis_id) ? p.hypothesis_id : null;
+          aiList.push({ c, pct: clamp(0.6 * clamp(p.predicted_like_pct / 100) + 0.4 * (c.predicted ?? 0.5)), reason: p.reason || modelReason(c, model.posterior.mean), hypothesisId: hyp, arm: "ia", aiRank: aiList.length });
+        }
+      } catch (e) {
+        stats.rerank_failed = 1;
+        note = `(Seleção final pela IA indisponível agora: ${(e as Error).message.slice(0, 120)})`;
+        aiList = [];
+      }
+    }
+    const aiRankOf = new Map(aiList.map((p) => [p.c.trackId, p.aiRank]));
+    const manualList = pool.map((c) => modelPick(c, experiment?.name === "ia_vs_modelo" ? "modelo" : "manual"));
+    const combinerList = () => {
+      const order = byCombiner(ranked);
+      const top = Math.max(...order.map((c) => c.combinedScore ?? 0));
+      return mmrSelect(order, Math.min(45, order.length), { maxPerArtist: settings.maxPerArtist, lambda: 0.85, score: (c) => Math.exp((c.combinedScore ?? 0) - top) }).map((c) => modelPick(c, "combinador"));
+    };
+
+    let a: Pick[] = [];
+    let b: Pick[] = [];
+    if (experiment?.name === "ia_vs_modelo" && aiList.length) [a, b] = [aiList, manualList];
+    else if (experiment?.name === "combinador_vs_manual") [a, b] = [combinerList(), manualList];
+    if (a.length && b.length) {
+      // Intercala as duas listas como numa escolha de times; sobra margem para o limite por artista.
+      picks = teamDraft(a, b, count + 8, (p) => p.c.trackId, rng).map((d) => d.item);
+    } else {
+      picks = aiList.length ? aiList : manualList;
+    }
+    // A IA pode ter escolhido a mesma faixa que o modelo: vale o motivo dela, mas o crédito é de quem escolheu primeiro.
+    picks = picks.map((p) => ({ ...p, aiRank: aiRankOf.get(p.c.trackId) ?? null }));
+    // Sem IA (ou se ela falhar e faltar faixa): o modelo completa, com diversidade.
+    if (picks.length < count) {
+      const have = new Set(picks.map((p) => p.c.trackId));
+      for (const p of manualList) {
+        if (picks.length >= count + 8) break;
+        if (!have.has(p.c.trackId)) picks.push(p);
+      }
     }
   }
   // Limite por artista (garantia final).
   const perA = new Map<string, number>();
-  picks = picks.filter((p) => {
-    const k = normalizeArtist(p.c.artists[0] ?? "");
-    const n = perA.get(k) ?? 0;
-    perA.set(k, n + 1);
-    return n < settings.maxPerArtist;
-  }).slice(0, count);
+  picks = picks
+    .filter((p) => {
+      const k = normalizeArtist(p.c.artists[0] ?? "");
+      const n = perA.get(k) ?? 0;
+      perA.set(k, n + 1);
+      return n < settings.maxPerArtist;
+    })
+    .slice(0, count);
+  // Só conta como experimento se os dois lados entraram de fato na lista.
+  const usedExperiment: ExperimentInfo = experiment && picks.some((p) => p.arm === experiment.arms[0]) && picks.some((p) => p.arm === experiment.arms[1]) ? experiment : null;
 
   // ── 8) Calibração + salvar ──
   timeStage("salvar");
@@ -776,14 +947,15 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     : null;
   timeStage("gravar");
   stats.ms_total = Date.now() - t0;
+  const journeyInfo = journey ? { from: journey.from.name ?? journey.from.label, to: journey.to ? (journey.to.name ?? journey.to.label) : null } : null;
   const batch = must(
-    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.origin ?? req.mode, params: { ...req, note, stats, pattern } }).select("id").single(),
+    await db().from("recommendation_batches").insert({ user_id: userId, mode: req.origin ?? req.mode, params: { ...req, note, stats, pattern, experiment: usedExperiment, journey: journeyInfo } }).select("id").single(),
     "salvar lote",
   ) as { id: string };
   const trackRows = await getTrackRows(picks.map((p) => p.c.trackId));
+  const round = (x: number) => Math.round(x * 1e4) / 1e4;
   const rows = picks.map((p, i) => {
-    const blended = 0.6 * p.pct + 0.4 * (p.c.predicted ?? p.pct);
-    const predicted = calibrate(blended, buckets);
+    const predicted = calibrate(p.pct, buckets);
     return {
       batch_id: batch.id,
       user_id: userId,
@@ -795,13 +967,20 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       cluster_id: nearestCluster(p.c.vector, clusters).id,
       hypothesis_id: p.hypothesisId,
       scalars: p.c.scalars,
+      arm: usedExperiment || journey || p.arm === "ia" ? p.arm : null,
+      model_rank: modelRank.get(p.c.trackId) ?? null,
+      ai_rank: p.aiRank,
+      factors: p.c.factors ? Object.fromEntries(Object.entries(p.c.factors).map(([k, v]) => [k, round(v)])) : null,
+      traits: traitsFor(p.c.card, p.c.vector, model.posterior.mean, 3).map(({ key, label }) => ({ key, label })),
     };
   });
   const inserted = must(await db().from("recommendations").insert(rows).select("id, track_id"), "salvar recomendações") as { id: string; track_id: string }[];
   const idByTrack = new Map(inserted.map((r) => [r.track_id, r.id]));
+  // "Antes de bombar": guarda quantos ouvintes cada faixa tinha no dia em que foi recomendada.
+  await snapshotListeners(picks.map((p) => ({ trackId: p.c.trackId, listeners: p.c.card.listeners ?? null, playcount: null }))).catch(() => {});
   const clusterName = (id: string | null) => {
     const c = clusters.find((x) => x.id === id);
-    return c ? c.name ?? c.label : null;
+    return c ? (c.name ?? c.label) : null;
   };
 
   const items: RecItem[] = rows.map((r, i) => {
@@ -822,8 +1001,9 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
       clusterName: clusterName(r.cluster_id),
       sources: p.c.sources,
       scalars: p.c.scalars,
+      traits: r.traits,
     };
   });
   progress("Pronto!", 100);
-  return { batchId: batch.id, items, note, stats, pattern };
+  return { batchId: batch.id, items, note, stats, pattern, experiment: usedExperiment, journey: journeyInfo };
 }

@@ -83,6 +83,27 @@ Enquanto faltar algo, a página inicial mostra um aviso dizendo exatamente o qu�
    - As regras claras viram buscas por tag na comunidade (ListenBrainz ou Last.fm). Exemplo: *pra jogar* → `gaming`.
    - O Claude lê o nome e as faixas e diz o tema com as próprias palavras.
    - Tudo isso aparece no cartão **"O padrão que encontrei"**.
+7. **Medido, não achado.** Mexer no motor sem medir é chute, e parâmetro demais piora a previsão. Então:
+   - **Experimentos intercalados.** Algumas listas misturam duas formas de escolher, faixa sim, faixa não
+     (a IA escolhendo a dedo × só o modelo; pesos aprendidos × pesos fixos), e guardam quem escolheu cada
+     faixa. Ganha quem levar mais reações boas. O placar (com teste estatístico) fica em Precisão. A IA só é
+     chamada nas listas em que ela é um dos lados.
+   - **Laboratório em músicas novas.** Uma vez por semana, o modelo treina só com o passado e tenta prever
+     como você reagiu às recomendações que vieram depois (AUC). Depois tira um grupo de características por
+     vez: se acerta mais sem ele, nas duas metades do teste, aquele grupo ganha um **freio** (o modelo passa a
+     exigir mais evidência dele). Nenhum parâmetro novo: só confiança diferente por grupo.
+   - **Pesos do ranking aprendidos.** A nota final junta vários fatores (modelo, perfil, fontes, seus lados,
+     negativos, quantas fontes concordam). Um combinador pequeno (9 números) aprende quanto cada um vale com
+     os resultados reais, partindo dos pesos fixos e só se afastando com evidência.
+   - **Prévia vale menos.** Ouvir a prévia de 30 s inteira é um sinal mais fraco que ouvir a faixa inteira.
+8. **Você no controle, com o mínimo de esforço.**
+   - **Motivo vira controle:** os motivos de cada faixa (*vocal sussurrado*, *“letra sobre saudade”*) têm
+     **+** e **−**. "Mais disso" ou "menos disso" vira um sinal direto naquela característica, na hora.
+   - **Placar da semana** (acertos, erros, previsto × real) e **hipóteses à vista** no Descobrir.
+   - **Viagem:** uma lista que sai de um lado seu e chega em outro (ou fora da bolha), música a música.
+   - **Vibe de agora:** lê o que você ouviu no Spotify nas últimas 3 horas e continua no mesmo clima.
+   - **Antes de bombar:** o site guarda quantos ouvintes cada faixa tinha quando foi recomendada e mede de
+     novo todo mês. As que explodiram depois aparecem como prova de que o garimpo chega antes.
 
 Pipeline de cada lista:
 
@@ -93,7 +114,7 @@ Pipeline de cada lista:
 4. **Análise na hora** de cada candidata.
 5. **Filtros:** já ouvida, "já conheço", excluídos, idioma, música feita por IA.
 6. **Modelo pessoal:** fica o top 60.
-7. **Claude:** escolhe as 20 finais e explica cada uma.
+7. **Escolha final:** o Claude escolhe a dedo e explica cada uma, ou (nas listas de experimento) a escolha dele é intercalada com a do modelo ou a do combinador, para medir quem acerta mais.
 8. **Calibração:** compara o % previsto com o que aconteceu de verdade.
 
 ---
@@ -192,12 +213,12 @@ Abra **<http://127.0.0.1:3000>**. Use esse endereço, não `localhost`, senão o
 
 | Página | O que tem |
 |---|---|
-| **Descobrir → Lista** | 5 modos: pelo meu estilo (ou um dos seus "lados"), tipo essa música, completar playlist, aleatório (distância de 1 a 10) e surpreenda-me. No modo playlist, o cartão "O padrão que encontrei" mostra o fio condutor. Player embutido que mede a escuta, 👍/👎, "já conheço" e **Salvar no Spotify**. |
+| **Descobrir → Lista** | 7 modos: pelo meu estilo (ou um dos seus "lados"), tipo essa música, completar playlist, aleatório (distância de 1 a 10), surpreenda-me, **viagem** (de um lado seu até outro, ou fora da bolha) e **vibe de agora**. Motivos com **+**/**−** ("mais disso / menos disso"), placar da semana, hipóteses em teste e "você ouviu antes de bombar". No modo playlist, o cartão "O padrão que encontrei" mostra o fio condutor. Player embutido que mede a escuta, 👍/👎, "já conheço" e **Salvar no Spotify**. |
 | **Descobrir → Deslizar** | Uma música por vez, tocando a prévia na hora. Direita = curti, esquerda = não, pra cima = já conheço (no teclado: ← → ↑ e espaço pra pausar). No fim, salva as curtidas no Spotify. |
 | **Descobrir → Pacote do dia** | 5 cartas novas por dia, viradas uma a uma. Cada carta tem raridade (comum, rara, épica, lendária) conforme o quão nichada e o quão certeira ela é. A última é sempre a especial. Abrir em dias seguidos faz sequência, e a coleção vai juntando. |
 | **Seu DNA → Retrospectiva do mês** | Em story: quantas recomendações, quantas você ouviu e curtiu, suas mais ouvidas do mês, o melhor achado, as músicas que entraram no seu gosto, como o seu gosto mudou desde o mês passado e os pacotes abertos. Os meses anteriores ficam guardados. |
 | **Seu DNA** | Resumo da IA, padrões com % de cobertura, seus lados musicais, hipóteses (em teste, confirmadas ou derrubadas), o que pesa pra você, gêneros, décadas, nicho, som, **o que o ouvido mediu** (ex.: graves pesados, batida marcada, BPM típico), humores, idiomas, pra que você ouve e contexto cultural. |
-| **Precisão** | Semana a semana: ouvidas até o fim, puladas, salvas e ouvidas depois no Spotify. Previsto vs. real (calibração), um teste offline e o custo da IA. |
+| **Precisão** | Semana a semana: ouvidas até o fim, puladas, salvas e ouvidas depois no Spotify. Previsto vs. real (calibração), um teste offline, **quem escolhe melhor** (experimentos), o **laboratório** (acerto em músicas novas e freio por grupo, com botão para rodar agora), os **pesos do ranking** aprendidos e o custo da IA. |
 | **Configurações** | Controles automático/manual/travado, artistas e gêneros excluídos, idiomas, filtro de música feita por IA, quais fontes contam como seu gosto e apagar seus dados. Também: **Playlist semanal** e **Histórico completo** (abaixo). |
 
 ### Playlist semanal automática
@@ -271,8 +292,9 @@ Para mais precisão nas descrições (e bem mais caro), troque `CLAUDE_MODEL` pa
 app/                     páginas (/, /importar, /descobrir, /dna, /configuracoes, /precisao) e rotas /api/*
 components/              interface: Discover, SpotifyPlayer (mede a escuta), DnaView, SettingsView, PrecisionView, Charts
 lib/features/            vocabulário de tags, o vetor ("cartão") de cada música e o ouvido (sound.ts: análise da prévia)
-lib/model/               regressão logística bayesiana, clusters (seus "lados"), configurações aprendidas
-lib/reco/                filtros, ranking (Thompson), diversidade (MMR), calibração
+lib/model/               regressão logística bayesiana, clusters (seus "lados"), configurações aprendidas, grupos (freio), "mais/menos disso"
+lib/reco/                filtros, ranking (Thompson + fatores), combinador, interleaving e experimentos, diversidade (MMR), calibração
+lib/eval/                holdout offline e o laboratório (AUC em músicas novas, freio por grupo)
 lib/pipeline/            recomendação ponta a ponta, aprendizado com sinais, DNA, dossiê, playlist semanal, pacote do dia, mês
 lib/pack/                raridade das cartas e sequência de dias
 lib/history/             leitura do histórico estendido do Spotify

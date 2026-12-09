@@ -5,10 +5,12 @@ import { db, must, toRealArray } from "@/lib/db/supabase";
 import { getCards, getVectors } from "@/lib/db/catalog";
 import { trackScalars, VECTOR_DIM, VECTOR_VERSION } from "@/lib/features/trackVector";
 import { backgroundVectors, presenceOf } from "@/lib/model/background";
-import { createPrior, fit, update, type Observation, type Posterior } from "@/lib/model/bayesLogistic";
+import { fit, update, type Observation, type Posterior } from "@/lib/model/bayesLogistic";
+import { priorPrecision } from "@/lib/model/groups";
+import { STEER_SIGNAL, steerVector } from "@/lib/model/steer";
 import { findClusters, type Cluster } from "@/lib/model/clusters";
 import { defaultSettings, initFromLibrary, learnFromSignal, normalizeSettings, type UserSettings } from "@/lib/model/settings";
-import { SIGNAL_WEIGHTS, type SignalType } from "@/lib/pipeline/signals";
+import { SIGNAL_WEIGHTS, STEER_EVENT, type SignalType } from "@/lib/pipeline/signals";
 import type { Scalars } from "@/lib/types";
 import { mulberry32, shuffle } from "@/lib/util/random";
 
@@ -62,6 +64,11 @@ export async function loadModel(userId: string): Promise<StoredModel | null> {
   return { posterior: { mean: row.mean, precision: row.precision }, clusters: row.clusters ?? [], nUpdates: row.n_updates, updatedAt: row.updated_at };
 }
 
+/** Grava só um posterior novo (atualização online), mantendo os grupos do modelo. */
+export async function saveModelPosterior(userId: string, posterior: Posterior, m: StoredModel) {
+  await saveModel(userId, { posterior, clusters: m.clusters, nUpdates: m.nUpdates + 1 });
+}
+
 async function saveModel(userId: string, m: { posterior: Posterior; clusters: Cluster[]; nUpdates: number }) {
   must(
     await db().from("user_models").upsert(
@@ -80,14 +87,14 @@ async function saveModel(userId: string, m: { posterior: Posterior; clusters: Cl
   );
 }
 
-type EventRow = { id: number; track_id: string | null; type: string; value: number; created_at: string; recommendation_id: string | null };
+type EventRow = { id: number; track_id: string | null; type: string; value: number; created_at: string; recommendation_id: string | null; meta?: Record<string, unknown> | null };
 
 export async function getEvents(userId: string, sinceDays = 365): Promise<EventRow[]> {
   const since = new Date(Date.now() - sinceDays * 86400000).toISOString();
   const out: EventRow[] = [];
   for (let from = 0; ; from += 1000) {
     const page = must(
-      await db().from("events").select("id, track_id, type, value, created_at, recommendation_id").eq("user_id", userId).gte("created_at", since).order("created_at").range(from, from + 999),
+      await db().from("events").select("id, track_id, type, value, created_at, recommendation_id, meta").eq("user_id", userId).gte("created_at", since).order("created_at").range(from, from + 999),
       "ler sinais",
     ) as EventRow[];
     out.push(...page);
@@ -96,19 +103,32 @@ export async function getEvents(userId: string, sinceDays = 365): Promise<EventR
   return out;
 }
 
+export type TrainingSet = {
+  obs: Observation[];
+  positives: LibraryItem[];
+  vectors: Map<string, number[]>;
+  cards: Awaited<ReturnType<typeof getCards>>;
+  settings: UserSettings;
+  events: EventRow[];
+};
+
 /**
- * Reconstrói o modelo do zero: biblioteca (positivos), amostra do catálogo
- * (negativos fracos) e todos os sinais, com os mais recentes pesando mais.
+ * Tudo que o modelo aprende: biblioteca (positivos), amostra do catálogo (negativos fracos),
+ * "pedidos" de mais/menos de uma característica e todos os sinais, com os recentes pesando mais.
+ * `cutoff` e `exclude` servem ao laboratório: treinar só com o passado e testar em músicas novas.
  */
-export async function rebuildModel(userId: string): Promise<StoredModel> {
-  let settings = await getSettings(userId);
-  const library = await getLibrary(userId, settings);
+export async function trainingSet(userId: string, opts: { cutoff?: string; exclude?: Set<string>; seed?: number } = {}): Promise<TrainingSet> {
+  const settings = await getSettings(userId);
+  const exclude = opts.exclude ?? new Set<string>();
+  const library = (await getLibrary(userId, settings)).filter((l) => !exclude.has(l.trackId));
   const vectors = await getVectors(library.map((l) => l.trackId));
   // As que a pessoa só pulava no histórico ensinam o contrário; as ouvidas de passagem (peso < 0,12)
   // servem só pra não serem recomendadas de novo, não pra ensinar.
   const rejected = library.filter((l) => vectors.has(l.trackId) && l.sources.length === 1 && l.sources[0] === "history_skip");
   // "Não curto mais" (afinando o gosto): a faixa sai dos positivos e dos seus lados; o sinal negativo entra lá embaixo.
-  const events = (await getEvents(userId)).filter((e) => e.track_id && e.value !== 0);
+  const all = (await getEvents(userId)).filter((e) => e.value !== 0 && (!opts.cutoff || e.created_at < opts.cutoff));
+  const events = all.filter((e) => e.track_id && !exclude.has(e.track_id));
+  const steers = all.filter((e) => !e.track_id && e.type === STEER_EVENT);
   const outgrown = new Set(events.filter((e) => e.type === "outgrown").map((e) => e.track_id!));
   const positives = library.filter((l) => vectors.has(l.trackId) && l.affinity >= 0.12 && !outgrown.has(l.trackId) && !(l.sources.length === 1 && l.sources[0] === "history_skip"));
 
@@ -120,8 +140,8 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   // estilos). No começo, com o catálogo vazio, o contraste é todo de música em geral.
   const target = Math.min(1500, Math.max(200, Math.round(positives.length * 1.2)));
   const negatives = shuffle(
-    sample.filter((s) => !libSet.has(s.track_id) && s.vector?.length === VECTOR_DIM),
-    mulberry32(Date.now() % 100000),
+    sample.filter((s) => !libSet.has(s.track_id) && !exclude.has(s.track_id) && s.vector?.length === VECTOR_DIM),
+    mulberry32(opts.seed ?? Date.now() % 100000),
   ).slice(0, Math.round(target * 0.7));
   const cards = await getCards(positives.map((p) => p.trackId));
   const presence = presenceOf(positives.flatMap((p) => cards.get(p.trackId)?.card ?? []));
@@ -135,15 +155,49 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   ];
 
   // Sinais (comportamento) — decaem com o tempo (meia-vida ~90 dias).
+  const now = opts.cutoff ? Date.parse(opts.cutoff) : Date.now();
   const evVectors = await getVectors([...new Set(events.map((e) => e.track_id!))]);
   for (const e of events) {
     const x = evVectors.get(e.track_id!);
     if (!x) continue;
-    const ageDays = (Date.now() - new Date(e.created_at).getTime()) / 86400000;
+    const ageDays = (now - new Date(e.created_at).getTime()) / 86400000;
     obs.push({ x, signal: Math.max(-1, Math.min(1, e.value * 1.5)) * Math.pow(0.5, ageDays / 90) });
   }
+  // "Mais disso / menos disso": vale o último pedido de cada característica, sem decair (é explícito).
+  const lastSteer = new Map<string, number>();
+  for (const e of steers) {
+    const key = typeof e.meta?.key === "string" ? e.meta.key : null;
+    if (key) lastSteer.set(key, e.value);
+  }
+  for (const [key, value] of lastSteer) {
+    const v = steerVector(key);
+    if (v) obs.push({ x: v.x, signal: Math.sign(value) * STEER_SIGNAL });
+  }
+  return { obs, positives, vectors, cards, settings, events };
+}
 
-  const posterior = fit(createPrior(VECTOR_DIM, 1), obs, 30);
+export type StoredLab = { brakes?: Record<string, number> | null } & Record<string, unknown>;
+
+export async function loadLab(userId: string): Promise<StoredLab | null> {
+  const row = must(await db().from("user_models").select("lab").eq("user_id", userId).maybeSingle(), "ler laboratório") as { lab: StoredLab | null } | null;
+  return row?.lab ?? null;
+}
+
+/** O prior do usuário: uniforme, com os freios que o laboratório escolheu para os grupos que atrapalham. */
+export async function userPrior(userId: string): Promise<Posterior> {
+  const lab = await safeLab(userId);
+  return { mean: new Array(VECTOR_DIM).fill(0), precision: priorPrecision(lab?.brakes) };
+}
+const safeLab = (userId: string) => loadLab(userId).catch(() => null);
+
+/**
+ * Reconstrói o modelo do zero (ver trainingSet), com o freio por grupo do laboratório.
+ */
+export async function rebuildModel(userId: string): Promise<StoredModel> {
+  const ts = await trainingSet(userId);
+  const { obs, positives, vectors, cards, events } = ts;
+  let settings = ts.settings;
+  const posterior = fit(await userPrior(userId), obs, 30);
   const clusters = findClusters(positives.map((l) => ({ id: l.trackId, x: vectors.get(l.trackId)!, w: l.affinity })));
 
   // Preserva nomes de clusters dados pela IA, se o centro não mudou muito.
@@ -179,6 +233,8 @@ export async function ensureModel(userId: string): Promise<StoredModel> {
  * os controles do perfil (deriva sutil) e o resultado da recomendação.
  */
 export async function recordSignal(userId: string, s: { type: SignalType; trackId: string; recommendationId?: string | null; meta?: Record<string, unknown> }) {
+  // Prévia de 30 s ouvida até o fim vale menos que a faixa inteira (vale também para clientes antigos).
+  if (s.type === "complete" && s.meta?.preview === true) s = { ...s, type: "preview_complete" };
   const value = SIGNAL_WEIGHTS[s.type];
   must(
     await db().from("events").insert({ user_id: userId, track_id: s.trackId, recommendation_id: s.recommendationId ?? null, type: s.type, value, meta: s.meta ?? null }),

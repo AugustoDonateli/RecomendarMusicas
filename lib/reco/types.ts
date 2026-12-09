@@ -21,4 +21,7 @@ export type Candidate = {
   predicted?: number;
   uncertainty?: number;
   finalScore?: number;
+  /** Fatores do ranking em escala log (ver rank.ts) e a nota do combinador (soma ponderada deles). */
+  factors?: import("@/lib/reco/rank").Factors;
+  combinedScore?: number;
 };
