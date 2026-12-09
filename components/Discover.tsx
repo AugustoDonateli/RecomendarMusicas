@@ -1,11 +1,14 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { beaconEvents, getJson, sendJson, streamNdjson, type Me } from "@/components/client";
+import { beaconEvents, getJson, sendJson, type Me } from "@/components/client";
 import { DiscoverTabs } from "@/components/DiscoverTabs";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { HoloDefs, HoloShape, TradingCard, type HoloKind } from "@/components/fx/Objects";
+import { startRec } from "@/components/progress/Engine";
+import { Ring } from "@/components/progress/ProgressUi";
+import { fmtEta, useProgress, type RecResult } from "@/components/progress/store";
 import { SpotifyPlayer, type ListenResult, type NowPlaying } from "@/components/SpotifyPlayer";
 import { listenSignal } from "@/lib/pipeline/signals";
 
@@ -50,7 +53,6 @@ const send = (type: string, trackId: string, recommendationId?: string | null, m
   sendJson("/api/events", { type, trackId, recommendationId: recommendationId ?? null, meta }).catch(() => {});
 
 export function Discover() {
-  const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [mode, setMode] = useState<Mode>("style");
   const [clusterId, setClusterId] = useState<string | null>(null);
@@ -63,8 +65,18 @@ export function Discover() {
   const [items, setItems] = useState<RecItem[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [pattern, setPattern] = useState<Pattern | null>(null);
-  const [progress, setProgress] = useState<{ message: string; pct: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A lista é garimpada no servidor e acompanhada pelo motor de progresso: recarregar a página ou
+  // sair e voltar continua mostrando o andamento, e o resultado aparece aqui quando fica pronto.
+  const rec = useProgress((s) => s.rec);
+  const recError = useProgress((s) => s.recError);
+  const phase = useProgress((s) => s.phase);
+  const modelReady = useProgress((s) => s.modelReady);
+  const analysis = useProgress((s) => s.analysis);
+  const progress = rec?.status === "running" ? { message: rec.progress.message, pct: rec.progress.pct } : null;
+  const preparing = !modelReady && (phase === "importing" || phase === "analyzing" || phase === "modeling");
+  const [pendingName, setPendingName] = useState<string | null>(null);
+  const [shownJob, setShownJob] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [current, setCurrent] = useState<NowPlaying | null>(null);
@@ -84,7 +96,6 @@ export function Discover() {
     getJson<Me>("/api/me")
       .then((m) => {
         setMe(m);
-        if (!m.user.importedAt) router.push("/importar");
         if (m.playlists[0]) setPlaylistId(m.playlists[0].id);
         // Veio do "Recomendar desse lado" (página DNA)?
         const lado = new URLSearchParams(window.location.search).get("lado");
@@ -105,7 +116,23 @@ export function Discover() {
         }
       })
       .catch(() => {});
-  }, [router]);
+  }, []);
+
+  const applyResult = useCallback((r: RecResult) => {
+    const list = (r.items ?? []) as RecItem[];
+    setItems(list);
+    setNote((r.note as string | null) ?? null);
+    setPattern((r.pattern as Pattern | null) ?? null);
+    setFeedback({});
+    setSelected(new Set(list.map((i) => i.recommendationId)));
+  }, []);
+
+  // Terminou uma lista (aqui ou enquanto você estava em outra página): mostra.
+  if (rec?.status === "done" && rec.result && rec.id !== shownJob) {
+    setShownJob(rec.id);
+    applyResult(rec.result);
+    setPlaylistName(pendingName ?? `Descobertas · ${new Date().toLocaleDateString("pt-BR")}`);
+  }
 
   // "Viu e ignorou": apareceu no topo por alguns segundos e você não tocou nem avaliou.
   const flushIgnored = useCallback(() => {
@@ -145,39 +172,23 @@ export function Discover() {
     flushIgnored();
     setError(null);
     setSaved(null);
-    setNote(null);
-    setPattern(null);
-    setProgress({ message: "Começando…", pct: 1 });
     const body: Record<string, unknown> = { mode };
     if (mode === "style") body.clusterId = clusterId;
     if (mode === "track") {
       if (!seedTrack) {
         setError("Escolha uma música primeiro.");
-        setProgress(null);
         return;
       }
       body.trackId = seedTrack.id;
     }
     if (mode === "playlist") body.playlistId = playlistId;
     if (mode === "random") body.distance = distance;
+    const label = MODES.find((x) => x.id === mode)?.label ?? "Descobertas";
+    setPendingName(`${mode === "track" && seedTrack ? `Tipo “${seedTrack.name}”` : label} · ${new Date().toLocaleDateString("pt-BR")}`);
     try {
-      await streamNdjson("/api/recommend", body, (m) => {
-        if (m.type === "progress") setProgress({ message: String(m.message), pct: Number(m.pct) });
-        if (m.type === "result") {
-          const list = m.items as RecItem[];
-          setItems(list);
-          setNote((m.note as string | null) ?? null);
-          setPattern((m.pattern as Pattern | null) ?? null);
-          setFeedback({});
-          setSelected(new Set(list.map((i) => i.recommendationId)));
-          const label = MODES.find((x) => x.id === mode)?.label ?? "Descobertas";
-          setPlaylistName(`${mode === "track" && seedTrack ? `Tipo “${seedTrack.name}”` : label} · ${new Date().toLocaleDateString("pt-BR")}`);
-        }
-      });
+      await startRec(body);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setProgress(null);
     }
   };
 
@@ -255,6 +266,7 @@ export function Discover() {
   const visibleHits = mode === "track" && query.trim().length >= 2 ? hits : [];
 
   const busy = progress !== null;
+  const shownError = error ?? (busy ? null : recError);
   useBackdrop(busy ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : items.length ? { mix: [0.45, 0, 0], seed: 7, energy: 0.35 } : { mix: [0.7, 0, 0], seed: 8, energy: 0.5 });
 
   return (
@@ -265,6 +277,18 @@ export function Discover() {
         <p className="kicker text-lilac text-lg">Descobrir</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,5.4vw,4.6rem)]">O que a gente ouve hoje?</h1>
         <p className="mt-3 max-w-2xl text-white/70">Cada lista aprende com a anterior. Ouça, pule, salve: o site percebe.</p>
+        {/* No celular o aviso de baixo fica fora da tela: um resumo aqui em cima evita tocar em modos que ainda não andam. */}
+        {preparing && (
+          <a href="#gerar" className="mt-5 flex items-center gap-3 rounded-2xl border border-lilac/30 bg-lilac/10 p-3 text-sm md:hidden">
+            <span className="text-lilac">
+              <Ring pct={phase === "analyzing" ? (analysis?.readyPct ?? null) : null} size={26} stroke={3} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">Preparando sua primeira lista{phase === "analyzing" && analysis ? ` · ${analysis.readyPct}%` : "…"}</span>
+              <span className="block text-white/60">Ela começa sozinha quando a análise terminar.</span>
+            </span>
+          </a>
+        )}
       </header>
 
       <section className="rise d1 mt-10" aria-label="Como descobrir">
@@ -396,6 +420,23 @@ export function Discover() {
             {mode === "surprise" && <p className="text-sm text-white/60">Só apostas: músicas escolhidas pra confirmar ou derrubar as hipóteses sobre o seu gosto.</p>}
           </div>
 
+          {preparing ? (
+            <div id="gerar" className="rule-soft mt-5 flex scroll-mt-28 flex-wrap items-center gap-5 pt-5" aria-live="polite">
+              <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white/[0.06] text-lilac">
+                <Ring pct={phase === "analyzing" ? (analysis?.readyPct ?? null) : null} size={34} stroke={3} />
+              </span>
+              <div className="min-w-[220px] flex-1">
+                <p className="font-bold">
+                  {phase === "importing" ? "Lendo sua biblioteca…" : phase === "modeling" ? "Montando o seu modelo…" : `Analisando suas músicas${analysis ? ` · ${analysis.readyPct}%` : "…"}`}
+                  {phase === "analyzing" && analysis?.eta ? <span className="font-normal text-white/60"> · falta ~{fmtEta(analysis.eta)}</span> : null}
+                </p>
+                <p className="mt-1 text-sm text-white/60">Assim que terminar, a sua primeira lista começa sozinha e a gente avisa. Pode explorar os modos enquanto isso.</p>
+              </div>
+              <Link href="/importar" className="btn btn-ghost !py-3">
+                Afinar meu gosto enquanto isso
+              </Link>
+            </div>
+          ) : (
           <div className="rule-soft mt-5 flex flex-wrap items-center gap-5 pt-5">
             <button className="btn btn-primary !px-8 !py-4 !text-base" onClick={generate} disabled={busy || (mode === "track" && !seedTrack)}>
               {busy ? "Gerando…" : items.length ? "Gerar nova lista" : "Gerar recomendações"}
@@ -412,14 +453,15 @@ export function Discover() {
               </div>
             )}
           </div>
+          )}
         </div>
       </section>
 
-      {error && (
+      {shownError && (
         <div role="alert" className="panel mt-6 flex gap-3 !border-coral/40 p-4 text-sm">
           <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-coral text-xs font-black text-[#2a0f10]">!</span>
           <p>
-            <strong className="text-coral">Ops:</strong> {error}
+            <strong className="text-coral">Ops:</strong> {shownError}
           </p>
         </div>
       )}

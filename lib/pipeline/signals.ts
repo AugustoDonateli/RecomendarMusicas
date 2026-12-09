@@ -16,6 +16,7 @@ export const SIGNAL_WEIGHTS = {
   ignored: -0.05, // viu no topo e não deu play
   swipe_right: 0.7, // modo deslizar: curtiu pela prévia
   swipe_left: -0.6, // modo deslizar: não curtiu pela prévia
+  outgrown: -0.7, // "não curto mais": estava na biblioteca, mas o gosto mudou (sai dos positivos)
 } as const;
 
 export type SignalType = keyof typeof SIGNAL_WEIGHTS;
@@ -36,6 +37,7 @@ export const SIGNAL_LABELS: Record<SignalType, string> = {
   ignored: "ignorou",
   swipe_right: "curtiu pela prévia",
   swipe_left: "dispensou pela prévia",
+  outgrown: "não curte mais",
 };
 
 /** Converte o progresso de escuta no player num sinal. */

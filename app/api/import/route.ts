@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
-import { ndjson, requireUser, route } from "@/lib/api";
+import { requireUser, route } from "@/lib/api";
 import { db, must } from "@/lib/db/supabase";
 import { enqueueForTracks } from "@/lib/enrich/queue";
+import { latestJob, publicJob, startJob } from "@/lib/jobs";
 import { importLibrary } from "@/lib/spotify/import";
 
 export const maxDuration = 300;
@@ -15,13 +16,24 @@ const STEP_PT: Record<string, string> = {
   saving: "Salvando sua biblioteca",
 };
 
+/** Começa a importação no servidor (ou devolve a que já está andando). A página acompanha por /api/jobs. */
 export const POST = route(async (req: NextRequest) => {
   const uid = requireUser(req);
   const user = must(await db().from("app_users").select("spotify_id").eq("id", uid).single(), "ler usuário") as { spotify_id: string };
-  return ndjson(async (send) => {
-    const result = await importLibrary(uid, user.spotify_id, (step, detail) => send({ type: "progress", step, message: STEP_PT[step] ?? step, ...detail }));
-    send({ type: "progress", step: "queue", message: "Preparando a análise de cada música…" });
+  const { job } = await startJob(uid, "import", null, async (report) => {
+    const result = await importLibrary(uid, user.spotify_id, (step, detail) => {
+      const d = detail ?? {};
+      report(`${STEP_PT[step] ?? step}${d.name ? `: ${d.name}` : ""}`, Number(d.pct ?? 0), { step, ...d });
+    });
+    report("Preparando a análise de cada música…", 97, { step: "queue", found: result.tracks, playlists: result.playlists });
     await enqueueForTracks(result.trackIds, result.affinity);
-    send({ type: "done", tracks: result.tracks, playlists: result.playlists });
+    return { tracks: result.tracks, playlists: result.playlists };
   });
+  return { job: publicJob(job) };
+});
+
+/** A importação mais recente (para retomar o acompanhamento depois de recarregar). */
+export const GET = route(async (req: NextRequest) => {
+  const uid = requireUser(req);
+  return { job: publicJob(await latestJob(uid, "import")) };
 });

@@ -3,9 +3,10 @@
 // A página inicial é uma story em tela cheia: uma ideia por tela, fundo vivo, números grandes.
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { CardPack, HoloDefs, HoloShape, TradingCard } from "@/components/fx/Objects";
 import { LoginError } from "@/components/LoginError";
+import { useProgress } from "@/components/progress/store";
 import { SetupChecklist } from "@/components/SetupChecklist";
 import { CountUp, RankList, Story, type Slide } from "@/components/story/Story";
 
@@ -34,18 +35,14 @@ function SpotifyCta({ big = false }: { big?: boolean }) {
 }
 
 export function Landing() {
-  const [me, setMe] = useState<{ name: string } | null>(null);
-  useEffect(() => {
-    fetch("/api/session", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((s: { signedIn?: boolean }) => (s.signedIn ? fetch("/api/me", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)) : null))
-      .then((d) => d?.user && setMe({ name: d.user.name }))
-      .catch(() => {});
-  }, []);
+  // Quem já entrou volta de onde parou (o motor de progresso já sabe se a análise está andando).
+  const me = useProgress((s) => s.me);
+  const phase = useProgress((s) => s.phase);
+  const midway = phase === "importing" || phase === "analyzing" || phase === "modeling";
 
   const cta = me ? (
-    <Link href="/descobrir" className="btn btn-primary">
-      Abrir minhas recomendações
+    <Link href={midway ? "/importar" : "/descobrir"} className="btn btn-primary">
+      {midway ? "Continuar de onde parei" : "Abrir minhas recomendações"}
     </Link>
   ) : (
     <SpotifyCta />

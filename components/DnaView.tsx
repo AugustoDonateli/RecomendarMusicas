@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BarList, DivergingBars } from "@/components/Charts";
 import { getJson, sendJson, type Me } from "@/components/client";
+import { Ring } from "@/components/progress/ProgressUi";
+import { useProgress } from "@/components/progress/store";
 import { DnaStory } from "@/components/dna/DnaStory";
 import type { DnaData, Dossier } from "@/components/dna/types";
 import { useBackdrop } from "@/components/fx/Backdrop";
@@ -23,14 +25,30 @@ export function DnaView() {
   const [refreshing, setRefreshing] = useState(false);
   const [story, setStory] = useState(false);
 
+  // Enquanto a análise roda, o DNA vai se revelando aos poucos; a retrospectiva (o momento "uau")
+  // só abre sozinha com o retrato completo, e a página se atualiza quando o modelo fica pronto.
+  const modelReady = useProgress((s) => s.modelReady);
+  const phase = useProgress((s) => s.phase);
+  const analysis = useProgress((s) => s.analysis);
+  const revealing = !modelReady && (phase === "importing" || phase === "analyzing" || phase === "modeling");
+  // Ficou pronto com a pessoa aqui: não abre a retrospectiva por cima do que ela está lendo, só oferece.
+  const sawWork = useRef(false);
+  const [justReady, setJustReady] = useState(false);
+  useEffect(() => {
+    if (revealing) sawWork.current = true;
+  }, [revealing]);
   useEffect(() => {
     getJson<DnaData>("/api/dna")
       .then((d) => {
         setData(d);
-        // Na primeira visita, a retrospectiva abre sozinha.
-        if (d.dna.tracks > 0 && !localStorage.getItem(STORY_KEY)) setStory(true);
+        if (!modelReady || d.dna.tracks === 0) return;
+        if (sawWork.current) setJustReady(true);
+        // Na primeira visita com o modelo pronto, a retrospectiva abre sozinha.
+        else if (!localStorage.getItem(STORY_KEY)) setStory(true);
       })
       .catch((e) => setError(e.message));
+  }, [modelReady]);
+  useEffect(() => {
     getJson<Me>("/api/me")
       .then((m) => setName(m.user.name))
       .catch(() => {});
@@ -76,6 +94,38 @@ export function DnaView() {
     <>
       {story && <DnaStory data={data} name={name} onExit={closeStory} />}
       <div className={`mx-auto w-full max-w-6xl px-6 pb-32 pt-6 ${story ? "invisible" : ""}`} inert={story}>
+        {revealing && (
+          <Link href="/importar" className="fade-in mb-8 flex items-center gap-4 rounded-2xl border border-lilac/30 bg-lilac/10 p-4 text-sm transition-colors hover:bg-lilac/15">
+            <span className="text-lilac">
+              <Ring pct={phase === "analyzing" ? (analysis?.readyPct ?? null) : null} size={30} stroke={3} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">Seu DNA ainda está sendo revelado{phase === "analyzing" && analysis ? ` · ${analysis.readyPct}%` : "…"}</span>
+              <span className="block text-white/65">O que aparece aqui fica mais nítido a cada rodada da análise. A retrospectiva completa fica pronta quando terminar.</span>
+            </span>
+            <span className="hidden font-bold text-lilac sm:inline">Acompanhar →</span>
+          </Link>
+        )}
+        {justReady && !story && (
+          <button
+            onClick={() => {
+              setJustReady(false);
+              setStory(true);
+            }}
+            className="pop mb-8 flex w-full items-center gap-4 rounded-2xl border border-lilac/40 bg-lilac/15 p-4 text-left text-sm transition-colors hover:bg-lilac/20"
+          >
+            <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-lilac text-accent-ink">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                <path d="M7 4.5v15l13-7.5z" />
+              </svg>
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">Seu DNA ficou pronto</span>
+              <span className="block text-white/65">O retrato completo, com tudo o que a análise descobriu. Leva um minuto.</span>
+            </span>
+            <span className="hidden font-bold text-lilac sm:inline">Ver retrospectiva →</span>
+          </button>
+        )}
         <header className="rise flex flex-wrap items-end justify-between gap-6">
           <div>
             <p className="kicker text-lg text-lilac">Quem você é, musicalmente</p>
@@ -91,9 +141,11 @@ export function DnaView() {
             <Link href="/dna/mes" className="btn btn-lilac">
               Retrospectiva do mês
             </Link>
-            <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
-              {refreshing ? "A IA está relendo seu gosto…" : "Atualizar dossiê"}
-            </button>
+            {modelReady && (
+              <button className="btn btn-ghost" onClick={refresh} disabled={refreshing}>
+                {refreshing ? "A IA está relendo seu gosto…" : "Atualizar dossiê"}
+              </button>
+            )}
           </div>
         </header>
 

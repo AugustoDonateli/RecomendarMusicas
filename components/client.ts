@@ -65,6 +65,70 @@ async function streamNdjsonInner(url: string, body: unknown, onMessage: (msg: Re
   }
 }
 
+// ── Trabalhos no servidor (importação, recomendação) ──
+// O trabalho roda no servidor e a página só acompanha: recarregar ou trocar de página não perde nada.
+
+export type JobView<R = Record<string, unknown>> = {
+  id: string;
+  kind: string;
+  status: "running" | "done" | "error";
+  progress: { message: string; pct: number } & Record<string, unknown>;
+  result: R | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+};
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const latestJob = <R = Record<string, unknown>>(kind: string) => getJson<{ job: JobView<R> | null }>(`/api/jobs?kind=${kind}`).then((r) => r.job);
+
+/**
+ * Acompanha um trabalho até terminar. Sem internet por um tempo: avisa e continua tentando
+ * (o trabalho segue andando no servidor). `stop()` devolvendo true para de acompanhar.
+ */
+export async function followJob<R = Record<string, unknown>>(
+  id: string,
+  onUpdate: (job: JobView<R>, offline: boolean) => void,
+  stop: () => boolean = () => false,
+): Promise<R> {
+  heavy++;
+  try {
+    let misses = 0;
+    let last: JobView<R> | null = null;
+    for (;;) {
+      if (stop()) throw new ApiError("parou de acompanhar", 499);
+      let job: JobView<R>;
+      try {
+        job = (await getJson<{ job: JobView<R> }>(`/api/jobs?id=${id}`)).job;
+        misses = 0;
+      } catch (e) {
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) throw e; // sessão, pedido inválido: não adianta insistir
+        misses++;
+        if (last) onUpdate(last, true);
+        if (misses > 40) throw new ApiError("Sem conexão com o site. Confira a internet e tente de novo.", 503);
+        await wait(Math.min(8000, 1000 * misses));
+        continue;
+      }
+      last = job;
+      onUpdate(job, false);
+      if (job.status === "done") return job.result as R;
+      if (job.status === "error") throw new ApiError(job.error === "interrompido" ? "O trabalho foi interrompido no servidor. Tente de novo." : (job.error ?? "Erro"), 500);
+      await wait(typeof document !== "undefined" && document.hidden ? 2500 : 900);
+    }
+  } finally {
+    heavy--;
+  }
+}
+
+/** Começa um trabalho (ou pega o que já está andando) e acompanha até o fim. */
+export async function runJob<R = Record<string, unknown>>(url: string, body: unknown, onUpdate: (job: JobView<R>, offline: boolean) => void, stop?: () => boolean): Promise<R> {
+  const { job } = await sendJson<{ job: JobView<R> }>(url, body ?? {});
+  onUpdate(job, false);
+  return followJob<R>(job.id, onUpdate, stop);
+}
+
 /** Envia sinais mesmo se a página estiver fechando. */
 export function beaconEvents(events: { type: string; trackId: string; recommendationId?: string | null; meta?: Record<string, unknown> }[]) {
   if (!events.length) return;

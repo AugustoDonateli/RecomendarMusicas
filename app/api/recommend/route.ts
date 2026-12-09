@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { HttpError, ndjson, readJson, requireUser, route } from "@/lib/api";
+import { HttpError, readJson, requireUser, route } from "@/lib/api";
 import { db, must } from "@/lib/db/supabase";
 import { getTrackRows } from "@/lib/db/catalog";
+import { publicJob, startJob } from "@/lib/jobs";
 import { recommend, type PatternInfo } from "@/lib/pipeline/recommend";
 
 export const maxDuration = 300;
@@ -21,10 +22,11 @@ export const POST = route(async (req: NextRequest) => {
   const uid = requireUser(req);
   const parsed = Body.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "Pedido inválido.");
-  return ndjson(async (send) => {
-    const result = await recommend(uid, parsed.data, (message, pct) => send({ type: "progress", message, pct }));
-    send({ type: "result", ...result });
-  });
+  // Roda no servidor e grava o progresso: recarregar ou trocar de página não perde a lista.
+  // O modo deslizar tem a sua própria fila, para não esbarrar numa lista grande sendo gerada.
+  const kind = parsed.data.origin === "swipe" ? "recommend_swipe" : "recommend";
+  const { job, started } = await startJob(uid, kind, parsed.data, (report) => recommend(uid, parsed.data, report));
+  return { job: publicJob(job), started };
 });
 
 /** A última lista gerada (para não perder ao recarregar a página). */

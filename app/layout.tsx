@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Figtree, Mona_Sans } from "next/font/google";
 import { Nav } from "@/components/Nav";
 import { BackdropProvider } from "@/components/fx/Backdrop";
+import { ProgressEngine } from "@/components/progress/Engine";
+import { Toaster } from "@/components/progress/ProgressUi";
 import { env } from "@/lib/env";
 import "./globals.css";
 
@@ -27,8 +29,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="pt-BR" className={`${display.variable} ${body.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col overflow-x-hidden">
         <BackdropProvider>
+          <ProgressEngine />
           <Nav />
           <main className="flex-1 w-full">{children}</main>
+          <Toaster />
         </BackdropProvider>
       </body>
     </html>

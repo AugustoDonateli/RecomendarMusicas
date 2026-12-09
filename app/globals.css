@@ -820,3 +820,18 @@ input[type="range"]:disabled {
 .card-deal {
   animation: card-deal 0.55s var(--ease-out) both;
 }
+
+/* Barra de progresso sem medida ainda: um trecho que vai e volta. */
+@keyframes indet {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-\[indet_1\.4s_ease-in-out_infinite\] {
+    animation: none;
+  }
+}

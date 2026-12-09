@@ -8,7 +8,7 @@ import { FEATURE_LABELS, SEGMENT_OFFSET, isHiddenFeature } from "@/lib/features/
 import { freeTagWeights } from "@/lib/features/freeTags";
 import { weightsByImpact } from "@/lib/model/bayesLogistic";
 import { computeDna, dnaToText } from "@/lib/pipeline/dna";
-import { ensureModel, getEvents, getLibrary, saveClusterNames } from "@/lib/pipeline/learning";
+import { ensureModel, getEvents, getLibrary, loadModel, saveClusterNames } from "@/lib/pipeline/learning";
 import { SIGNAL_LABELS, isSignalType } from "@/lib/pipeline/signals";
 
 export type StoredDossier = { content: Dossier; createdAt: string; eventsCount: number };
@@ -110,6 +110,9 @@ export async function refreshDossier(userId: string): Promise<StoredDossier | nu
 /** A cada ~25 sinais novos, o dossiê é reescrito (no fundo, sem o usuário esperar). */
 export async function maybeRefreshDossier(userId: string, every = 25): Promise<boolean> {
   if (!(await aiAvailable())) return false;
+  // Sem modelo ainda (análise rodando): o dossiê nasce junto com o primeiro modelo. Montar aqui
+  // anteciparia o modelo com metade da análise feita (e pularia a primeira lista automática).
+  if (!(await loadModel(userId))) return false;
   const last = await getLatestDossier(userId);
   const count = await eventCount(userId);
   if (last && count - last.eventsCount < every) return false;

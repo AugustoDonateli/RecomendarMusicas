@@ -4,10 +4,13 @@
 // Cada gesto é um sinal pro modelo; no fim dá pra salvar as curtidas no Spotify.
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from "react";
-import { sendJson, streamNdjson } from "@/components/client";
+import { runJob, sendJson } from "@/components/client";
 import { DiscoverTabs } from "@/components/DiscoverTabs";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { previewUrl, usePreview } from "@/components/preview";
+import { Ring } from "@/components/progress/ProgressUi";
+import { useProgress } from "@/components/progress/store";
+import Link from "next/link";
 
 type Card = {
   recommendationId: string;
@@ -42,6 +45,8 @@ export function Swipe() {
   const start = useRef<{ x: number; y: number; t: number } | null>(null);
   const { state: pv, play, stop, toggle, unlock, heardMs } = usePreview();
   const top = phase === "swiping" ? deck[idx] : undefined;
+  // Enquanto o gosto ainda está sendo mapeado, o baralho esperaria a análise (e montaria um modelo pela metade).
+  const waiting = useProgress((s) => (s.me && !s.modelReady ? { pct: s.analysis?.readyPct ?? null, eta: s.analysis?.eta ?? null } : null));
 
   useBackdrop(phase === "loading" ? { mix: [0, 0.85, 0], energy: 0.75, speed: 1.5 } : { mix: [0.55, 0, 0], seed: 21, energy: 0.45 });
 
@@ -63,11 +68,10 @@ export function Swipe() {
     setPhase("loading");
     setProgress({ message: "Começando…", pct: 1 });
     try {
-      let got: Card[] = [];
-      await streamNdjson("/api/recommend", far ? { mode: "random", distance: 6, count: DECK, origin: "swipe" } : { mode: "style", count: DECK, origin: "swipe" }, (m) => {
-        if (m.type === "progress") setProgress({ message: String(m.message), pct: Number(m.pct) });
-        if (m.type === "result") got = m.items as Card[];
-      });
+      const result = await runJob<{ items: Card[] }>("/api/recommend", far ? { mode: "random", distance: 6, count: DECK, origin: "swipe" } : { mode: "style", count: DECK, origin: "swipe" }, (job, offline) =>
+        setProgress({ message: offline ? "Sem conexão: tentando de novo…" : job.progress.message, pct: job.progress.pct }),
+      );
+      const got = result?.items ?? [];
       if (!got.length) throw new Error("Não achei novidades agora. Tente de novo daqui a pouco.");
       got.slice(0, 3).forEach((c) => previewUrl(c.trackId));
       setDeck(got);
@@ -182,14 +186,29 @@ export function Swipe() {
             <p className="mt-4 max-w-xl text-white/70">
               {DECK} músicas, uma de cada vez, com a prévia já tocando. Arraste pra direita se curtiu, pra esquerda se não. Pra cima se você já conhece. Cada decisão ensina o modelo na hora.
             </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <button className="btn btn-primary !px-8 !py-4 !text-base" onClick={() => load(false)}>
-                Começar
-              </button>
-              <button className="btn btn-ghost !px-6 !py-4 !text-base" onClick={() => load(true)}>
-                Mais longe da bolha
-              </button>
-            </div>
+            {waiting ? (
+              <div className="mt-8 flex max-w-xl items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                <Ring pct={waiting.pct ?? 0} size={46} stroke={4} />
+                <div className="text-sm text-white/70">
+                  <p className="font-medium text-white">O baralho abre assim que seu gosto estiver mapeado.</p>
+                  <p className="mt-1">
+                    Falta pouco.{" "}
+                    <Link href="/importar" className="text-lilac underline-offset-4 hover:underline">
+                      Responder &quot;isso ainda é você?&quot; enquanto isso
+                    </Link>
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-8 flex flex-wrap gap-3">
+                <button className="btn btn-primary !px-8 !py-4 !text-base" onClick={() => load(false)}>
+                  Começar
+                </button>
+                <button className="btn btn-ghost !px-6 !py-4 !text-base" onClick={() => load(true)}>
+                  Mais longe da bolha
+                </button>
+              </div>
+            )}
             <p className="mt-5 text-xs text-white/45">No computador: ← não · → curti · ↑ já conheço · espaço pausa.</p>
             {error && (
               <p role="alert" className="mt-5 text-sm text-coral">

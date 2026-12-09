@@ -434,7 +434,12 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
   if (touched.size) await refreshVectors([...touched]);
   if (opts.refs) return { processed, pending: {}, batchesInFlight, done: processed === 0 };
 
-  // Sem chave da Anthropic, as descrições da IA ficam para depois e não seguram o "pronto".
+  const left = await queueCounts();
+  return { processed, pending: left, batchesInFlight, done: Object.values(left).every((c) => c === 0) };
+}
+
+/** Quanto falta de cada análise (sem processar nada). Sem chave da Anthropic, a IA não entra na conta. */
+export async function queueCounts(): Promise<Record<string, number>> {
   const kinds: JobKind[] = ["lastfm_track", "lastfm_artist", "audio", "deezer", "musicbrainz", "sound", ...(env.hasAnthropic() ? (["ai"] as JobKind[]) : [])];
   const counts: Record<string, number> = {};
   await Promise.all(
@@ -443,6 +448,5 @@ async function tick(budgetMs: number, opts: { aiSync?: number; userId?: string; 
       counts[kind] = count ?? 0;
     }),
   );
-  const done = Object.values(counts).every((c) => c === 0);
-  return { processed, pending: Object.fromEntries(kinds.map((k) => [k, counts[k]])), batchesInFlight, done };
+  return Object.fromEntries(kinds.map((k) => [k, counts[k]]));
 }

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Onboarding } from "@/components/Onboarding";
+import { WaitingRoom } from "@/components/WaitingRoom";
 
-export const metadata: Metadata = { title: "Analisando sua música" };
+export const metadata: Metadata = { title: "Sua biblioteca" };
 
 export default function ImportPage() {
-  return <Onboarding />;
+  return <WaitingRoom />;
 }

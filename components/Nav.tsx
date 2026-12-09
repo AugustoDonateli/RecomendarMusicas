@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BackgroundAnalysis } from "@/components/BackgroundAnalysis";
 import { Wordmark } from "@/components/Mark";
+import { refreshMe } from "@/components/progress/Engine";
+import { ProgressPill } from "@/components/progress/ProgressUi";
+import { useProgress } from "@/components/progress/store";
 
 const LINKS = [
   { href: "/descobrir", label: "Descobrir" },
@@ -15,14 +17,16 @@ const LINKS = [
 
 export function Nav() {
   const path = usePathname();
-  const [me, setMe] = useState<{ name: string; image: string | null; imported: boolean } | null>(null);
-
+  const me = useProgress((s) => s.me);
+  // A cada troca de página, confere de novo (e o servidor aproveita para ler os sinais do Spotify).
+  // A primeira leitura fica com o motor de progresso, que já busca isso ao abrir o site.
+  const first = useRef(true);
   useEffect(() => {
-    if (path === "/") return;
-    fetch("/api/me", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d?.user && setMe({ name: d.user.name, image: d.user.image, imported: Boolean(d.user.importedAt) }))
-      .catch(() => {});
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (path !== "/") refreshMe();
   }, [path]);
 
   // A página inicial é uma story em tela cheia, com a própria barra.
@@ -30,13 +34,13 @@ export function Nav() {
 
   return (
     <header data-chrome className="sticky top-0 z-30 w-full border-b border-white/[0.06] bg-[#1c1c1cb8] backdrop-blur-xl">
-      <BackgroundAnalysis active={Boolean(me?.imported)} />
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 md:h-20 md:px-6">
         <Link href={me ? "/descobrir" : "/"} aria-label="garimpo, início" className="-my-2 py-2 text-[#f8f8f8]">
           <Wordmark height={28} />
         </Link>
         {me && <NavLinks path={path} className="mx-auto hidden md:flex" />}
         <div className="ml-auto flex items-center gap-3 text-sm">
+          {me && <ProgressPill />}
           {me ? (
             <>
               {me.image ? (

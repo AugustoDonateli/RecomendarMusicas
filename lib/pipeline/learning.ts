@@ -107,7 +107,10 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   // As que a pessoa só pulava no histórico ensinam o contrário; as ouvidas de passagem (peso < 0,12)
   // servem só pra não serem recomendadas de novo, não pra ensinar.
   const rejected = library.filter((l) => vectors.has(l.trackId) && l.sources.length === 1 && l.sources[0] === "history_skip");
-  const positives = library.filter((l) => vectors.has(l.trackId) && l.affinity >= 0.12 && !(l.sources.length === 1 && l.sources[0] === "history_skip"));
+  // "Não curto mais" (afinando o gosto): a faixa sai dos positivos e dos seus lados; o sinal negativo entra lá embaixo.
+  const events = (await getEvents(userId)).filter((e) => e.track_id && e.value !== 0);
+  const outgrown = new Set(events.filter((e) => e.type === "outgrown").map((e) => e.track_id!));
+  const positives = library.filter((l) => vectors.has(l.trackId) && l.affinity >= 0.12 && !outgrown.has(l.trackId) && !(l.sources.length === 1 && l.sources[0] === "history_skip"));
 
   // Negativos fracos: faixas do catálogo que não estão na biblioteca (ex.: candidatas antigas).
   const libSet = new Set(library.map((l) => l.trackId));
@@ -132,7 +135,6 @@ export async function rebuildModel(userId: string): Promise<StoredModel> {
   ];
 
   // Sinais (comportamento) — decaem com o tempo (meia-vida ~90 dias).
-  const events = (await getEvents(userId)).filter((e) => e.track_id && e.value !== 0);
   const evVectors = await getVectors([...new Set(events.map((e) => e.track_id!))]);
   for (const e of events) {
     const x = evVectors.get(e.track_id!);
