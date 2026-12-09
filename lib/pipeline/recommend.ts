@@ -407,9 +407,11 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
   let settings = await getSettings(userId);
   const [model, library, dossierRow, known] = await Promise.all([ensureModel(userId), getLibrary(userId, settings), getLatestDossier(userId), knownTrackIds(userId)]);
   const dossier: Dossier | null = dossierRow?.content ?? null;
-  const libRows = await getTrackRows([...known.library]);
+  const libRows = await getTrackRows([...known.library, ...known.known, ...known.recent]);
+  // Tudo que não deve voltar (biblioteca, "já conheço", recomendadas nos últimos 30 dias) sai já no
+  // pré-filtro: senão essas faixas ocupam as vagas por artista e só caem depois da busca no Spotify.
   const knownKeys = new Set([...libRows.values()].map((t) => trackKey(t.artist_names[0] ?? "", t.name)));
-  const knownIsrcs = new Set([...libRows.values()].map((t) => t.isrc).filter((x): x is string => !!x));
+  const knownIsrcs = new Set([...known.library].map((id) => libRows.get(id)?.isrc).filter((x): x is string => !!x));
   const knownArtistsRank = new Map<string, number>();
   for (const l of library) {
     const a = libRows.get(l.trackId)?.artist_names[0];
@@ -666,7 +668,7 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
 
   const aiTask = (async () => {
     if (!(await aiAvailable())) return;
-    const sample = [...libRows.values()].slice(0, 120).map((t) => `${t.artist_names[0]} – ${t.name}`);
+    const sample = [...known.library].flatMap((id) => libRows.get(id) ?? []).slice(0, 120).map((t) => `${t.artist_names[0]} – ${t.name}`);
     const sugg = await safe(
       aiCandidates({
         userId,
