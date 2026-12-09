@@ -64,3 +64,17 @@ describe("mergePlaylistSources", () => {
     expect(again).toEqual([]);
   });
 });
+
+describe("missingColumn (banco sem a migração nova)", async () => {
+  const { missingColumn } = await import("@/lib/db/supabase");
+  it("reconhece os erros do Postgres e do PostgREST", () => {
+    expect(missingColumn({ code: "42703", message: "column app_users.playlists_synced_at does not exist" })).toBe(true);
+    expect(missingColumn({ code: "PGRST204", message: "Could not find the 'snapshot_id' column of 'user_playlists' in the schema cache" })).toBe(true);
+    expect(missingColumn({ message: "Could not find the 'snapshot_id' column of 'user_playlists' in the schema cache" })).toBe(true);
+  });
+  it("não confunde com outros erros", () => {
+    expect(missingColumn(null)).toBe(false);
+    expect(missingColumn({ code: "23505", message: "duplicate key value violates unique constraint" })).toBe(false);
+    expect(missingColumn({ code: "42P01", message: 'relation "user_playlists" does not exist' })).toBe(false);
+  });
+});

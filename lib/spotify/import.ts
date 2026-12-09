@@ -1,6 +1,6 @@
 // Importa a biblioteca do usuário do Spotify e calcula a afinidade de cada faixa.
 
-import { chunks, db, must } from "@/lib/db/supabase";
+import { chunks, db, missingColumn, must } from "@/lib/db/supabase";
 import { trackRowFromSpotify, upsertTracks, type TrackRow } from "@/lib/db/catalog";
 import { spotify, type Paging, type SpotifyTrack } from "@/lib/spotify/client";
 import { createLimiter } from "@/lib/util/limiter";
@@ -171,7 +171,12 @@ export async function importLibrary(userId: string, spotifyUserId: string, progr
     must(await db().from("user_tracks").upsert(part, { onConflict: "user_id,track_id" }), "salvar biblioteca");
   }
   must(await db().from("user_playlists").delete().eq("user_id", userId), "limpar playlists");
-  if (playlistRows.length) must(await db().from("user_playlists").insert(playlistRows), "salvar playlists");
+  if (playlistRows.length) {
+    let res = await db().from("user_playlists").insert(playlistRows);
+    // Banco sem a migração 0005: salva sem o snapshot (as playlists só não são conferidas depois).
+    if (missingColumn(res.error)) res = await db().from("user_playlists").insert(playlistRows.map((r) => ({ user_id: r.user_id, playlist_id: r.playlist_id, name: r.name, image_url: r.image_url, track_count: r.track_count })));
+    must(res, "salvar playlists");
+  }
   must(await db().from("app_users").update({ imported_at: new Date().toISOString() }).eq("id", userId), "marcar importação");
 
   return { tracks: tracks.size, playlists: playlistRows.length, trackIds: [...tracks.keys()], affinity: new Map(rows.map((r) => [r.track_id, r.affinity])) };

@@ -19,6 +19,12 @@ export function must<T>(res: { data: T; error: { message: string } | null }, wha
   return res.data;
 }
 
+/** Erro de coluna que ainda não existe (migração nova que ainda não rodou no banco). */
+export function missingColumn(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return err.code === "42703" || err.code === "PGRST204" || /column .* does not exist|could not find the .* column/i.test(err.message ?? "");
+}
+
 /** Divide um array em pedaços (para upserts e filtros `in` grandes). */
 export function chunks<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];

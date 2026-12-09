@@ -1,7 +1,7 @@
 // Confere suas playlists no Spotify depois da importação e traz só as novas ou que mudaram
 // (o snapshot_id muda a cada edição). Barato: 1 ou 2 chamadas quando nada mudou.
 
-import { chunks, db, must } from "@/lib/db/supabase";
+import { chunks, db, missingColumn, must } from "@/lib/db/supabase";
 import { trackRowFromSpotify, upsertTracks, type TrackRow } from "@/lib/db/catalog";
 import { enqueueForTracks } from "@/lib/enrich/queue";
 import { spotify } from "@/lib/spotify/client";
@@ -54,7 +54,10 @@ export function mergePlaylistSources(
 
 export async function syncPlaylists(userId: string, opts: { minIntervalMs?: number } = {}): Promise<PlaylistSync> {
   const result: PlaylistSync = { skipped: false, added: [], changed: 0, removed: 0, newTracks: 0 };
-  const user = must(await db().from("app_users").select("spotify_id, imported_at, playlists_synced_at").eq("id", userId).single(), "ler usuário") as {
+  const res = await db().from("app_users").select("spotify_id, imported_at, playlists_synced_at").eq("id", userId).single();
+  // Banco sem a migração 0005: sem snapshot pra comparar, conferir leria tudo a cada visita. Fica parado.
+  if (missingColumn(res.error)) return { ...result, skipped: true };
+  const user = must(res, "ler usuário") as {
     spotify_id: string;
     imported_at: string | null;
     playlists_synced_at: string | null;
