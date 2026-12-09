@@ -11,7 +11,7 @@ import { describeTracks } from "@/lib/ai/descriptors";
 import { rerank } from "@/lib/ai/rerank";
 import { analyzeSet, themeText, type SetTheme } from "@/lib/ai/theme";
 import { db, must, toReal } from "@/lib/db/supabase";
-import { getArtistRows, getCards, getTrackRows, getVectors, patchFeatures, patchFeaturesMany, refreshVectors, type TrackRow } from "@/lib/db/catalog";
+import { getArtistRows, getCards, getFeatureRows, getTrackRows, getVectors, patchFeatures, patchFeaturesMany, refreshVectors, type TrackRow } from "@/lib/db/catalog";
 import { combinerReady, loadCombiner, type CombinerState } from "@/lib/reco/combiner";
 import { teamDraft } from "@/lib/reco/interleave";
 import { traitsFor, type Trait } from "@/lib/model/steer";
@@ -35,6 +35,7 @@ import { byCombiner, discoveryOf, rankCandidates, type RankContext } from "@/lib
 import type { Candidate } from "@/lib/reco/types";
 import { calibrate, type CalibrationBucket } from "@/lib/reco/calibration";
 import { snapshotListeners } from "@/lib/pipeline/risers";
+import { syncPlaylists } from "@/lib/spotify/playlists";
 import { resolveTracks } from "@/lib/spotify/search";
 import { SCALAR_KEYS, type Scalars, type TrackCard } from "@/lib/types";
 import { mulberry32, type Rng } from "@/lib/util/random";
@@ -457,14 +458,37 @@ export async function recommend(userId: string, req: RecommendRequest, progress:
     explorationScale = 0.7;
     modeText = `Músicas tipo: ${t.artist_names.join(", ")} – ${t.name}. Procure faixas com a mesma "alma" (clima, vocal, produção, época, cena), não só do mesmo gênero.`;
   } else if (req.mode === "playlist" && req.playlistId) {
-    const pl = must(await db().from("user_playlists").select("name").eq("user_id", userId).eq("playlist_id", req.playlistId).maybeSingle(), "ler playlist") as { name: string } | null;
-    const items = must(await db().from("user_tracks").select("track_id, affinity, sources").eq("user_id", userId).contains("sources", [`playlist:${req.playlistId}`]), "ler faixas da playlist") as {
-      track_id: string;
-      affinity: number;
-      sources: string[];
-    }[];
-    if (!items.length) throw new Error("Essa playlist está vazia ou não foi importada.");
+    const playlistId = req.playlistId;
+    const readItems = async () =>
+      must(await db().from("user_tracks").select("track_id, affinity, sources").eq("user_id", userId).contains("sources", [`playlist:${playlistId}`]), "ler faixas da playlist") as {
+        track_id: string;
+        affinity: number;
+        sources: string[];
+      }[];
+    let items = await readItems();
+    if (!items.length) {
+      // Criada ou editada há pouco no Spotify: confere agora em vez de dizer que está vazia.
+      progress("Buscando a playlist no Spotify…", 5);
+      await syncPlaylists(userId).catch((e) => console.error("conferir playlists", e));
+      items = await readItems();
+    }
+    if (!items.length) throw new Error("Essa playlist está vazia no Spotify (ou não é sua nem colaborativa).");
+    const pl = must(await db().from("user_playlists").select("name").eq("user_id", userId).eq("playlist_id", playlistId).maybeSingle(), "ler playlist") as { name: string } | null;
     const lib = items.map((i) => ({ trackId: i.track_id, affinity: Math.max(0.2, i.affinity), sources: i.sources }));
+    // Faixas que ainda não passaram pela análise (playlist nova): uma rodada rápida antes de medir o padrão.
+    const feats = await getFeatureRows(lib.slice(0, 300).map((l) => l.trackId));
+    const raw = lib
+      .map((l) => l.trackId)
+      .filter((id) => {
+        const f = feats.get(id);
+        return !f || (!f.lastfm_tags?.length && !f.audio);
+      })
+      .slice(0, 80);
+    if (raw.length >= Math.min(5, lib.length)) {
+      progress("Analisando as faixas novas da playlist…", 6);
+      await enrichNow(raw, 12000);
+      await refreshVectors(raw);
+    }
     seeds = pickSeeds(lib, 12);
     if (seeds.length < 6) {
       // As faixas da playlist podem não estar na "biblioteca" (ex.: playlist desligada nas fontes).

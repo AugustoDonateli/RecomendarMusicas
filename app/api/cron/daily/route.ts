@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { packDay } from "@/lib/pack/rarity";
 import { ensureMonthSnapshot, monthOf, prevMonth } from "@/lib/pipeline/monthly";
 import { maybeRefreshDossier } from "@/lib/pipeline/dossier";
+import { syncPlaylists } from "@/lib/spotify/playlists";
 import { checkSpotifySignals } from "@/lib/spotify/signals";
 import { runAndSaveLab } from "@/lib/eval/lab";
 import { refreshSnapshots } from "@/lib/pipeline/risers";
@@ -13,7 +14,7 @@ import { retrainCombiner } from "@/lib/reco/combiner";
 export const maxDuration = 300;
 
 /**
- * Cron diário (Vercel Cron): sinais do Spotify de todo mundo, dossiês atrasados
+ * Cron diário (Vercel Cron): playlists novas e sinais do Spotify de todo mundo, dossiês atrasados
  * e um pouco da fila de análise. Protegido pelo CRON_SECRET.
  */
 export async function GET(req: NextRequest) {
@@ -43,11 +44,15 @@ export async function GET(req: NextRequest) {
   const report: Record<string, unknown> = {};
   for (const u of users) {
     try {
+      // Playlists criadas ou editadas no Spotify desde a última vez (só as que mudaram).
+      const playlists = await syncPlaylists(u.id)
+        .then((p) => ({ added: p.added.length, changed: p.changed, removed: p.removed, newTracks: p.newTracks }))
+        .catch((e) => ({ error: (e as Error).message }));
       const s = await checkSpotifySignals(u.id, { force: true });
       const d = await maybeRefreshDossier(u.id);
       // Dia 1º: guarda a foto do mês que acabou (retrospectiva mensal).
       const month = packDay().endsWith("-01") ? await ensureMonthSnapshot(u.id, prevMonth(monthOf())).then((x) => !!x).catch(() => false) : undefined;
-      report[u.id] = { ...s, dossier: d, month };
+      report[u.id] = { ...s, playlists, dossier: d, month };
     } catch (e) {
       report[u.id] = { error: (e as Error).message };
     }

@@ -59,6 +59,42 @@ async function boot() {
   if (!(await refreshMe())) return;
   resumeRec();
   drive();
+  if (getState().me?.importedAt) syncPlaylists(600);
+}
+
+// ── Playlists novas ou editadas no Spotify depois da importação ─────
+
+export type PlaylistSyncResult = {
+  sync: { skipped: boolean; added: { id: string; name: string }[]; changed: number; removed: number; newTracks: number };
+  playlists: Me["playlists"];
+};
+
+let syncing: Promise<PlaylistSyncResult | null> | null = null;
+/**
+ * Confere as playlists no Spotify (no servidor, só as que mudaram). Quem chama enquanto uma conferência
+ * está andando espera essa mesma, em vez de receber a lista antiga.
+ * `minSec`: não confere de novo se a última foi há menos que isso.
+ */
+export function syncPlaylists(minSec = 600): Promise<PlaylistSyncResult | null> {
+  if (syncing) return syncing;
+  syncing = sendJson<PlaylistSyncResult>(`/api/playlists?min=${minSec}`, {})
+    .then(async (r) => {
+      const { added, changed, removed, newTracks } = r.sync;
+      if (added.length || changed || removed) await refreshMe();
+      // Faixas novas entram na análise; quando ela termina, o modelo é refeito.
+      if (newTracks) analysisLoop();
+      if (added.length === 1) {
+        toast({ title: `Playlist nova: “${added[0].name}”`, body: "Já dá pra completar ela no Descobrir.", href: `/descobrir?playlist=${added[0].id}`, action: "Completar", tone: "good" });
+      } else if (added.length > 1) {
+        toast({ title: `${added.length} playlists novas do Spotify`, body: added.map((a) => a.name).join(", "), href: "/descobrir?playlist", action: "Ver", tone: "good" });
+      }
+      return r;
+    })
+    .catch(() => null)
+    .finally(() => {
+      syncing = null;
+    });
+  return syncing;
 }
 
 export async function refreshMe(): Promise<boolean> {

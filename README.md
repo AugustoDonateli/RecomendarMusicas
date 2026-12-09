@@ -254,7 +254,7 @@ Já está feito para o seu site (veja "O seu site já está montado"). Para mont
 2. No Spotify Dashboard, adicione o redirect `https://seu-site.vercel.app/api/auth/callback`.
 3. Crie um `CRON_SECRET` aleatório. O `vercel.json` já agenda dois crons, uma vez por dia cada (o limite do
    plano Hobby; o horário pode variar dentro da hora):
-   - `/api/cron/daily`: lê os sinais do Spotify de todo mundo, atualiza dossiês atrasados, adianta a fila de
+   - `/api/cron/daily`: confere playlists novas ou editadas no Spotify, lê os sinais do Spotify de todo mundo, atualiza dossiês atrasados, adianta a fila de
      análise, dá nova chance ao que falhou por serviço fora do ar e, no dia 1º, guarda a foto do mês que acabou;
    - `/api/cron/weekly`: renova a playlist semanal de quem ligou e já está há 7 dias com a mesma.
 4. As rotas longas (importar, recomendar) usam até 300 s. Na Vercel isso pede o Fluid Compute, que já vem
@@ -345,7 +345,8 @@ npm run build
 | A página inicial mostra "Falta configurar o site" | Siga a dica de cada item. Depois de mudar variáveis na Vercel, faça **Redeploy**. |
 | "Essa chave não tem acesso às tabelas" | Você colou a chave *publishable*. Use a **Secret key** (`sb_secret_...`). |
 | O DNA diz que o ouvido mediu poucas músicas | O ouvido mede algumas dezenas por vez (a fila continua sozinha todo dia). Algumas músicas não têm prévia no Deezer e ficam sem essa parte. |
-| A página inicial diz "Falta a atualização do banco" | Rode `supabase/migrations/0002_weekly_pack_monthly_sound.sql` no SQL Editor do Supabase. |
+| A página inicial diz "Falta a atualização do banco" | Rode no SQL Editor do Supabase os arquivos de `supabase/migrations/` que ainda não rodou, em ordem (o mais novo é `0005_playlist_sync.sql`). |
+| Criei uma playlist no Spotify e ela não apareceu | O site confere sozinho ao abrir, ao escolher **Completar playlist** e uma vez por dia (só busca as que mudaram). Ela precisa ser sua ou colaborativa, e entram as 30 primeiras da sua biblioteca. A playlist semanal fica de fora de propósito: ela é montada pelo site. |
 | A playlist semanal não renovou | Na Vercel, confira se o cron `/api/cron/weekly` aparece em **Settings → Cron Jobs**. Em **Configurações → Playlist semanal** dá pra renovar na mão. |
 | Quero saber se Deezer/MusicBrainz/ReccoBeats mudaram | `LIVE=1 npx vitest run tests/live.test.ts` testa as três ao vivo. |
 

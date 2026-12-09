@@ -70,6 +70,9 @@ async function checkDatabase(): Promise<{ ok: boolean; hint: string }> {
       // Atualização 0002 (playlist semanal, pacote do dia, retrospectiva, ouvido).
       const v2 = await db().from("daily_packs").select("day").limit(1);
       if (v2.error) return { ok: false, hint: "Falta a atualização do banco: rode supabase/migrations/0002_weekly_pack_monthly_sound.sql no SQL Editor do Supabase." };
+      // Atualização 0005 (conferir playlists novas ou editadas no Spotify).
+      const v5 = await db().from("user_playlists").select("snapshot_id").limit(1);
+      if (v5.error) return { ok: false, hint: "Falta a atualização do banco: rode os arquivos de supabase/migrations/ que ainda não rodou (o mais novo é 0005_playlist_sync.sql) no SQL Editor do Supabase." };
       return { ok: true, hint: "Conectado, tabelas encontradas." };
     }
     const { code = "", message = "" } = res.error as { code?: string; message?: string };

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { beaconEvents, getJson, sendJson, type Me } from "@/components/client";
 import { DiscoverTabs } from "@/components/DiscoverTabs";
 import { useBackdrop } from "@/components/fx/Backdrop";
 import { HoloDefs, HoloShape, TradingCard, type HoloKind } from "@/components/fx/Objects";
-import { startRec } from "@/components/progress/Engine";
+import { startRec, syncPlaylists } from "@/components/progress/Engine";
 import { Ring } from "@/components/progress/ProgressUi";
 import { fmtEta, useProgress, type RecResult } from "@/components/progress/store";
 import { SpotifyPlayer, type ListenResult, type NowPlaying } from "@/components/SpotifyPlayer";
@@ -62,6 +63,10 @@ export function Discover() {
   const [mode, setMode] = useState<Mode>("style");
   const [clusterId, setClusterId] = useState<string | null>(null);
   const [playlistId, setPlaylistId] = useState<string>("");
+  const [plChecking, setPlChecking] = useState(false);
+  const plSynced = useRef(false);
+  const linkedPlaylist = useRef<string | null>(null);
+  const syncedPlaylists = useRef<Me["playlists"] | null>(null); // a conferência pode chegar antes do /api/me
   const [distance, setDistance] = useState(5);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -103,6 +108,45 @@ export function Discover() {
     itemsRef.current = items;
   }, [feedback, items]);
 
+  // Confere no Spotify se tem playlist nova ou editada (a que você acabou de criar) e atualiza a lista.
+  // Mesmo quando não precisa conferir de novo (`minSec`), a resposta traz a lista atual do banco.
+  const refreshPlaylists = useCallback((minSec: number) => {
+    setPlChecking(true);
+    return syncPlaylists(minSec)
+      .then((r) => {
+        if (!r) return;
+        syncedPlaylists.current = r.playlists;
+        setMe((m) => (m ? { ...m, playlists: r.playlists } : m));
+        const fresh = r.sync.added[0]?.id;
+        setPlaylistId((cur) => {
+          const linked = linkedPlaylist.current;
+          if (linked && r.playlists.some((p) => p.id === linked)) return linked;
+          if (fresh) return fresh;
+          return r.playlists.some((p) => p.id === cur) ? cur : (r.playlists[0]?.id ?? "");
+        });
+      })
+      .finally(() => setPlChecking(false));
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "playlist" || plSynced.current) return;
+    plSynced.current = true;
+    refreshPlaylists(15);
+  }, [mode, refreshPlaylists]);
+
+  // Veio de um aviso "Playlist nova" (/descobrir?playlist=<id>).
+  const pickPlaylist = useCallback(
+    (id: string) => {
+      if (id) {
+        linkedPlaylist.current = id;
+        setPlaylistId(id);
+      }
+      if (plSynced.current) refreshPlaylists(600); // já conferiu nesta visita: só relê a lista
+      setMode("playlist");
+    },
+    [refreshPlaylists],
+  );
+
   const loadScore = useCallback(() => {
     getJson<ScoreData>("/api/score")
       .then(setScore)
@@ -116,8 +160,9 @@ export function Discover() {
       .catch(() => {});
     getJson<Me>("/api/me")
       .then((m) => {
-        setMe(m);
-        if (m.playlists[0]) setPlaylistId(m.playlists[0].id);
+        const playlists = syncedPlaylists.current ?? m.playlists;
+        setMe({ ...m, playlists });
+        setPlaylistId((cur) => cur || playlists[0]?.id || "");
         // Veio do "Recomendar desse lado" (página DNA)?
         const lado = new URLSearchParams(window.location.search).get("lado");
         if (lado && m.clusters.some((c) => c.id === lado)) {
@@ -323,6 +368,9 @@ export function Discover() {
   return (
     <div className="mx-auto w-full max-w-6xl px-6 pb-44 pt-6">
       <HoloDefs />
+      <Suspense fallback={null}>
+        <PlaylistLink onPick={pickPlaylist} />
+      </Suspense>
       <DiscoverTabs current="/descobrir" />
       <header className="rise">
         <p className="kicker text-lilac text-lg">Descobrir</p>
@@ -449,10 +497,14 @@ export function Discover() {
                       </option>
                     ))}
                   </select>
-                  <p className="mt-2 text-xs text-white/45">Ele descobre o fio condutor da playlist e garimpa faixas com o mesmo padrão.</p>
+                  <p className="mt-2 text-xs text-white/45" aria-live="polite">
+                    {plChecking ? "Conferindo se tem playlist nova no Spotify…" : "Ele descobre o fio condutor da playlist e garimpa faixas com o mesmo padrão."}
+                  </p>
                 </div>
               ) : (
-                <p className="text-sm text-white/60">Nenhuma playlist sua foi importada (o Spotify só mostra as que você criou ou as colaborativas).</p>
+                <p className="text-sm text-white/60" aria-live="polite">
+                  {plChecking ? "Conferindo suas playlists no Spotify…" : "Nenhuma playlist sua por aqui ainda (o Spotify só mostra as que você criou ou as colaborativas)."}
+                </p>
               ))}
 
             {mode === "random" && (
@@ -811,4 +863,13 @@ function PatternCard({ p }: { p: Pattern }) {
       </div>
     </section>
   );
+}
+
+/** Lê ?playlist=<id> (os avisos de "Playlist nova" levam pra cá). Isolado no Suspense: o resto da página continua pré-renderizado. */
+function PlaylistLink({ onPick }: { onPick: (id: string) => void }) {
+  const id = useSearchParams().get("playlist");
+  useEffect(() => {
+    if (id !== null) onPick(id);
+  }, [id, onPick]);
+  return null;
 }
