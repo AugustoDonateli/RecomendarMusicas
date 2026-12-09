@@ -167,7 +167,7 @@ describe("prévia de 30 s", () => {
 describe("viagem", () => {
   it("vai de A até B em ordem, uma faixa por etapa", () => {
     const cat = makeCatalog(25);
-    const cands: Candidate[] = cat.map((c) => ({ trackId: c.id, name: c.name, artists: c.artists, card: c, vector: buildTrackVector(c), sources: ["lastfm"], sourceScore: 1, scalars: {}, finalScore: 0.5 }));
+    const cands: Candidate[] = cat.map((c) => ({ trackId: c.id, name: c.name, artists: c.artists, card: c, vector: buildTrackVector(c), sources: ["lastfm"], sourceScore: 1, scalars: {}, finalScore: [0, 3].includes(c.style) ? 0.6 : 0.3 }));
     const mean = (style: number) => {
       const vs = cands.filter((c) => c.trackId.startsWith(`s${style}-`)).map((c) => c.vector);
       return vs[0].map((_, i) => vs.reduce((s, v) => s + v[i], 0) / vs.length);
@@ -180,5 +180,18 @@ describe("viagem", () => {
     const perArtist = new Map<string, number>();
     for (const p of path) perArtist.set(p.c.artists[0], (perArtist.get(p.c.artists[0]) ?? 0) + 1);
     expect(Math.max(...perArtist.values())).toBeLessThanOrEqual(2);
+  });
+  it("não enche uma etapa com o que você rejeita", () => {
+    const cat = makeCatalog(25);
+    // Metal (estilo 2) com nota baixa: rejeitado. Ele não pode entrar só por estar "no caminho".
+    const cands: Candidate[] = cat
+      .filter((c) => [0, 2, 3].includes(c.style))
+      .map((c) => ({ trackId: c.id, name: c.name, artists: c.artists, card: c, vector: buildTrackVector(c), sources: ["lastfm"], sourceScore: 1, scalars: {}, finalScore: c.style === 2 ? 0.02 : 0.6 }));
+    const mean = (style: number) => {
+      const vs = cands.filter((c) => c.trackId.startsWith(`s${style}-`)).map((c) => c.vector);
+      return vs[0].map((_, i) => vs.reduce((s, v) => s + v[i], 0) / vs.length);
+    };
+    const path = journeyOrder(cands, mean(3), mean(2).map((x, i) => (x + mean(0)[i]) / 2), 10, 2);
+    expect(path.filter((p) => p.c.trackId.startsWith("s2-"))).toHaveLength(0);
   });
 });

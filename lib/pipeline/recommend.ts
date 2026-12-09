@@ -342,13 +342,17 @@ const unit = (v: number[]) => {
   return v.map((x) => x / n);
 };
 
-export function journeyOrder(ranked: Candidate[], fromRaw: number[], toRaw: number[], count: number, maxPerArtist: number): { c: Candidate; t: number }[] {
+export function journeyOrder(ranked: Candidate[], fromRaw: number[], toRaw: number[], count: number, maxPerArtist: number, poolSize = Math.max(count * 3, 45)): { c: Candidate; t: number }[] {
   // Tudo na esfera unitária (os centros dos lados já são normalizados).
   const from = unit(fromRaw);
   const to = unit(toRaw);
   const d = to.map((x, i) => x - from[i]);
   const dd = d.reduce((s, x) => s + x * x, 0) || 1;
-  const items = ranked.map((c) => {
+  // Só as boas candidatas entram: a viagem escolhe a ORDEM, não rebaixa o filtro do seu gosto. Sem isso,
+  // uma etapa do caminho onde só há coisas que você rejeita (ex.: metal entre o folk e o eletrônico)
+  // pegaria a "menos pior" de lá.
+  const pool = [...ranked].sort((a, b) => (b.finalScore ?? 0) - (a.finalScore ?? 0)).slice(0, poolSize);
+  const items = pool.map((c) => {
     const u = unit(c.vector);
     const t = clamp(u.reduce((s, x, i) => s + (x - from[i]) * d[i], 0) / dd);
     const point = from.map((x, i) => x + t * d[i]);
