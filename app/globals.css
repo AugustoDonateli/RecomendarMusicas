@@ -16,6 +16,8 @@
   --text-secondary: #a9a8b3;
   --lilac: #9894f0;
   --coral: #e8888a;
+  /* Lilás é o que dá pra clicar; dourado é o que é raro ou valioso (raridade, achados que cresceram). */
+  --gold: #e9c46f;
   --accent: var(--lilac);
   --accent-ink: #15142e;
   /* Paleta de dados (validada para fundo escuro: faixa de luminosidade, daltonismo e contraste) */
@@ -44,6 +46,7 @@
   --color-accent-ink: var(--accent-ink);
   --color-lilac: var(--lilac);
   --color-coral: var(--coral);
+  --color-gold: var(--gold);
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-div-neg: var(--div-neg);
@@ -155,6 +158,9 @@ p {
 }
 .text-coral {
   color: var(--coral);
+}
+.text-gold {
+  color: var(--gold);
 }
 
 /* ── Superfícies ────────────────────────────────────────────── */
@@ -833,5 +839,106 @@ input[type="range"]:disabled {
 @media (prefers-reduced-motion: reduce) {
   .animate-\[indet_1\.4s_ease-in-out_infinite\] {
     animation: none;
+  }
+}
+
+/* ── Carta garimpo (Pacote do dia e Deslizar) ───────────────── */
+.track-card {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 260ms var(--ease-out);
+}
+.track-card[data-live] {
+  transition: transform 80ms linear;
+}
+/* Moldura holográfica da lendária: só a borda, com a folha correndo. */
+.holo-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  padding: 3px;
+  border-radius: inherit;
+  background: linear-gradient(115deg, #ff7a8a, #ffc06b, #9be38a, #6fe3f0, #7d8cff, #c58cff, #ff7a8a);
+  background-size: 200% 100%;
+  animation: shimmer 6s linear infinite;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* Brilho da folha: segue o dedo/mouse; parado, passeia sozinho. */
+.foil-glare {
+  background:
+    radial-gradient(circle at var(--mx, 30%) var(--my, 18%), #ffffff4d, transparent 45%),
+    linear-gradient(115deg, transparent 32%, #ffe3a14d 44%, #ffffff40 50%, #ffe3a133 56%, transparent 68%);
+  background-size:
+    100% 100%,
+    260% 260%;
+  background-position:
+    0 0,
+    var(--gx, 50%) var(--gy, 50%);
+  mix-blend-mode: overlay;
+  animation: glare-drift 7s ease-in-out infinite;
+}
+.foil-glare.is-holo {
+  background:
+    radial-gradient(circle at var(--mx, 30%) var(--my, 18%), #ffffff40, transparent 42%),
+    linear-gradient(115deg, transparent 26%, #ff7a8a33 36%, #ffc06b33 43%, #9be38a33 50%, #6fe3f033 57%, #c58cff33 64%, transparent 72%);
+  background-size:
+    100% 100%,
+    260% 260%;
+  mix-blend-mode: overlay;
+  /* Só sobre a capa: no rodapé escuro o brilho virava uma mancha. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 75%);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent 75%);
+}
+.track-card[data-live] .foil-glare {
+  animation: none;
+}
+@keyframes glare-drift {
+  0%,
+  100% {
+    background-position:
+      0 0,
+      15% 15%;
+  }
+  50% {
+    background-position:
+      0 0,
+      85% 85%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-card {
+    transform: none;
+  }
+  .foil-glare,
+  .holo-frame::before {
+    animation: none;
+  }
+}
+
+/* Motivos da lista: só a palavra; o + e o − abrem ao passar o mouse, ao focar ou ao tocar. */
+.trait-ctl {
+  width: 0;
+  opacity: 0;
+  border-left-width: 0;
+  transition:
+    width var(--dur-mid) var(--ease-out),
+    opacity var(--dur-fast);
+}
+.trait[data-open] .trait-ctl,
+.trait:focus-within .trait-ctl {
+  width: 1.5rem;
+  opacity: 1;
+  border-left-width: 1px;
+}
+@media (hover: hover) {
+  .trait:hover .trait-ctl {
+    width: 1.5rem;
+    opacity: 1;
+    border-left-width: 1px;
   }
 }

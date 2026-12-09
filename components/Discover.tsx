@@ -10,7 +10,7 @@ import { startRec } from "@/components/progress/Engine";
 import { Ring } from "@/components/progress/ProgressUi";
 import { fmtEta, useProgress, type RecResult } from "@/components/progress/store";
 import { SpotifyPlayer, type ListenResult, type NowPlaying } from "@/components/SpotifyPlayer";
-import { SciencePanel, ScoreLine, TraitChips, type ScoreData, type Trait } from "@/components/DiscoverExtras";
+import { MatchRing, SciencePanel, ScoreLine, TraitChips, type ScoreData, type Trait } from "@/components/DiscoverExtras";
 import { isPreviewLength, listenSignal } from "@/lib/pipeline/signals";
 
 type RecItem = {
@@ -575,7 +575,7 @@ export function Discover() {
               Esta lista mistura duas formas de escolher ({meta.experiment.name === "ia_vs_modelo" ? "a IA e o modelo" : "pesos aprendidos e pesos fixos"}) pra medir qual acerta mais com você. O placar fica em Precisão.
             </p>
           )}
-          {items.some((i) => i.traits?.length) && <p className="basis-full text-xs text-white/45">Toque em + ou − num motivo pra pedir mais ou menos daquilo.</p>}
+          {items.some((i) => i.traits?.length) && <p className="basis-full text-xs text-white/45">Toque num motivo pra pedir mais ou menos daquilo.</p>}
         </div>
       )}
       {steerNote && (
@@ -629,15 +629,15 @@ export function Discover() {
                 <div className="mt-0.5 truncate text-sm font-semibold text-white/60">
                   {it.artists.join(", ")}
                   {it.releaseYear ? ` · ${it.releaseYear}` : ""}
+                  {it.clusterName && <span className="font-medium text-white/40"> · {it.clusterName}</span>}
                 </div>
               </div>
               {/* o porquê: no celular, ocupa também o espaço embaixo da porcentagem */}
               <div className="min-w-0 [grid-area:more]">
                 <p className="mt-2 text-sm leading-relaxed text-white/80">{it.reason}</p>
                 <TraitChips traits={it.traits ?? []} steers={steers} onSteer={steer} />
-                {(it.clusterName || it.hypothesis || f.known) && (
+                {(it.hypothesis || f.known) && (
                   <div className="mt-2.5 flex flex-wrap gap-2 text-xs">
-                    {it.clusterName && <span className="rounded-full border border-white/15 px-2.5 py-1 font-semibold text-white/70">{it.clusterName}</span>}
                     {it.hypothesis && (
                       <span className="rounded-full border border-lilac/40 px-2.5 py-1 font-semibold text-lilac" title={it.hypothesis.statement || it.hypothesis.id}>
                         Testando uma hipótese{it.hypothesis.statement ? `: ${it.hypothesis.statement}` : ""}
@@ -647,8 +647,8 @@ export function Discover() {
                   </div>
                 )}
               </div>
-              <div className="pl-1 text-right [grid-area:pct]" title="Chance estimada de você curtir">
-                <div className="display-num text-[clamp(1.7rem,3vw,2.6rem)] text-lilac">{it.predictedPct}%</div>
+              <div className="pl-1 text-right [grid-area:pct]">
+                <MatchRing pct={it.predictedPct} />
               </div>
               {/* no celular, embaixo do texto; no computador, embaixo da porcentagem */}
               <div className="mt-3 flex items-center gap-1.5 [grid-area:act] md:justify-end">

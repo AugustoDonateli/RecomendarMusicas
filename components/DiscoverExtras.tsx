@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 // Peças do Descobrir que mostram o "cientista do gosto" trabalhando: o placar da semana, as
 // hipóteses em teste, as músicas que você ouviu aqui antes de bombarem e os motivos clicáveis
 // ("mais disso / menos disso").
@@ -87,7 +89,7 @@ export function SciencePanel({ s }: { s: ScoreData | null }) {
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="display-num block text-2xl text-lilac">×{r.growth.toFixed(1).replace(".", ",")}</span>
+                  <span className="display-num block text-2xl text-gold">×{r.growth.toFixed(1).replace(".", ",")}</span>
                   <span className="block text-[11px] text-white/45">
                     {fmtN(r.before)} → {fmtN(r.now)}
                   </span>
@@ -101,18 +103,32 @@ export function SciencePanel({ s }: { s: ScoreData | null }) {
   );
 }
 
-/** Os motivos da recomendação, cada um com "mais disso" e "menos disso". */
+/** Os motivos da recomendação. Só a palavra; o "mais disso" e o "menos disso" abrem ao passar o mouse ou ao tocar. */
 export function TraitChips({ traits, steers, onSteer }: { traits: Trait[]; steers: Record<string, 1 | -1>; onSteer: (t: Trait, dir: 1 | -1) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
   if (!traits.length) return null;
   return (
     <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Ajustar pelos motivos">
       {traits.map((t) => {
         const d = steers[t.key];
+        const isOpen = open === t.key || d != null;
         return (
-          <span key={t.key} className={`trait inline-flex items-center overflow-hidden rounded-full border text-xs ${d === 1 ? "border-lilac/70 bg-lilac/15" : d === -1 ? "border-coral/60 bg-coral/10" : "border-white/15"}`}>
-            <span className="py-1 pl-2.5 pr-1.5 font-semibold text-white/75">{t.label}</span>
+          <span
+            key={t.key}
+            data-open={isOpen ? "" : undefined}
+            className={`trait inline-flex items-center overflow-hidden rounded-full border text-xs transition-colors ${d === 1 ? "border-lilac/70 bg-lilac/15" : d === -1 ? "border-coral/60 bg-coral/10" : "border-white/10 hover:border-white/25"}`}
+          >
             <button
-              className={`grid h-6 w-6 place-items-center border-l border-white/10 font-bold transition-colors ${d === 1 ? "bg-lilac text-accent-ink" : "text-white/60 hover:bg-white/10 hover:text-white"}`}
+              className="py-1 pl-2.5 pr-2.5 font-medium text-white/65 hover:text-white"
+              onClick={() => setOpen((o) => (o === t.key ? null : t.key))}
+              aria-expanded={isOpen}
+              aria-label={`Ajustar: ${t.label}`}
+            >
+              {d === 1 ? "+ " : d === -1 ? "− " : ""}
+              {t.label}
+            </button>
+            <button
+              className={`trait-ctl grid h-6 place-items-center overflow-hidden border-white/10 font-bold transition-colors ${d === 1 ? "bg-lilac text-accent-ink" : "text-white/60 hover:bg-white/10 hover:text-white"}`}
               onClick={() => onSteer(t, 1)}
               aria-pressed={d === 1}
               aria-label={`Mais disso: ${t.label}`}
@@ -121,7 +137,7 @@ export function TraitChips({ traits, steers, onSteer }: { traits: Trait[]; steer
               +
             </button>
             <button
-              className={`grid h-6 w-6 place-items-center border-l border-white/10 font-bold transition-colors ${d === -1 ? "bg-coral text-[#2a0f10]" : "text-white/60 hover:bg-white/10 hover:text-white"}`}
+              className={`trait-ctl grid h-6 place-items-center overflow-hidden border-white/10 font-bold transition-colors ${d === -1 ? "bg-coral text-[#2a0f10]" : "text-white/60 hover:bg-white/10 hover:text-white"}`}
               onClick={() => onSteer(t, -1)}
               aria-pressed={d === -1}
               aria-label={`Menos disso: ${t.label}`}
@@ -133,5 +149,24 @@ export function TraitChips({ traits, steers, onSteer }: { traits: Trait[]; steer
         );
       })}
     </div>
+  );
+}
+
+/** A chance de você curtir, num anel pequeno (é um dado, não um botão: branco, não lilás). */
+export function MatchRing({ pct }: { pct: number }) {
+  const r = 17;
+  const c = 2 * Math.PI * r;
+  const p = Math.max(0, Math.min(100, pct));
+  return (
+    <span className="relative inline-grid h-11 w-11 place-items-center" role="img" aria-label={`${p}% de chance de você curtir`} title="Chance estimada de você curtir">
+      <svg viewBox="0 0 44 44" className="absolute inset-0 -rotate-90" aria-hidden>
+        <circle cx="22" cy="22" r={r} fill="none" stroke="#ffffff1f" strokeWidth="3" />
+        <circle cx="22" cy="22" r={r} fill="none" stroke="#fcfcfc" strokeWidth="3" strokeLinecap="round" strokeDasharray={`${(p / 100) * c} ${c}`} />
+      </svg>
+      <span className="text-[13px] font-extrabold tabular-nums leading-none" aria-hidden>
+        {p}
+        <span className="text-[9px] font-bold text-white/60">%</span>
+      </span>
+    </span>
   );
 }

@@ -9,6 +9,7 @@ import { useBackdrop } from "@/components/fx/Backdrop";
 import { CardPack } from "@/components/fx/Objects";
 import { Wordmark } from "@/components/Mark";
 import { usePreview } from "@/components/preview";
+import { TrackCard } from "@/components/TrackCard";
 import { RARITIES, RARITY_LABEL, type Rarity } from "@/lib/pack/rarity";
 
 type Card = {
@@ -25,12 +26,18 @@ type Card = {
 type Pack = { day: string; cards: Card[] | null; openedAt: string | null; streak: number; best: number; collection: Record<Rarity, number> };
 type Phase = "loading" | "closed" | "making" | "tearing" | "reveal" | "summary";
 
-const RARITY_STYLE: Record<Rarity, { edge: string; ink: string; glow: string; ring: string }> = {
-  comum: { edge: "bg-[#2c2c2c]", ink: "text-white/80", glow: "", ring: "ring-white/10" },
-  rara: { edge: "bg-lilac", ink: "text-[#15142e]", glow: "shadow-[0_0_70px_-10px_#9894f0]", ring: "ring-lilac/50" },
-  epica: { edge: "bg-coral", ink: "text-[#2a1012]", glow: "shadow-[0_0_80px_-8px_#e8888a]", ring: "ring-coral/60" },
-  lendaria: { edge: "edge-holo", ink: "text-[#15142e]", glow: "shadow-[0_0_110px_-6px_#b7a4ff]", ring: "ring-white/70" },
+// Na coleção: um ponto com a cor da moldura de cada raridade (dourado = raro; holográfico = lendária).
+const RARITY_DOT: Record<Rarity, { dot: string; ring: string }> = {
+  comum: { dot: "bg-white/30", ring: "ring-white/10" },
+  rara: { dot: "bg-gold/60", ring: "ring-gold/35" },
+  epica: { dot: "bg-gold", ring: "ring-gold/70" },
+  lendaria: { dot: "holo", ring: "ring-white/60" },
 };
+const RARITY_TEXT: Record<Rarity, string> = { comum: "text-white/70", rara: "text-gold", epica: "text-gold", lendaria: "text-white" };
+const stats = (c: Card) => [
+  { label: "Chance", value: `${c.predictedPct}%` },
+  { label: "Ano", value: c.releaseYear ? String(c.releaseYear) : "—" },
+];
 
 const send = (type: string, c: Card) => sendJson("/api/events", { type, trackId: c.trackId, recommendationId: c.recommendationId, meta: { via: "pack" } }).catch(() => {});
 
@@ -205,7 +212,7 @@ export function DailyPack() {
           </p>
           <button
             key={current.recommendationId}
-            className="card-deal relative aspect-[5/7] w-[min(76vw,330px)] focus-visible:outline-none"
+            className="card-deal relative aspect-[5/7] w-[min(76vw,330px,calc((100svh-300px)*0.714))] focus-visible:outline-none"
             style={{ perspective: "1400px" }}
             onClick={flip}
             aria-label={flipped ? `${current.name}, ${RARITY_LABEL[current.rarity]}. Toque pra próxima` : "Revelar carta"}
@@ -216,7 +223,7 @@ export function DailyPack() {
             >
               <CardBack />
               <div className="absolute inset-0" style={{ transform: "rotateY(180deg)", backfaceVisibility: "hidden" }}>
-                <CardFace card={current} />
+                <TrackCard name={current.name} artists={current.artists} image={current.albumImageUrl} stats={stats(current)} rarity={current.rarity} playing={pv.trackId === current.trackId && pv.playing} tilt={flipped} />
               </div>
             </div>
           </button>
@@ -225,12 +232,12 @@ export function DailyPack() {
               <>
                 <p
                   key={current.rarity + shown}
-                  className={`kicker pop text-2xl ${current.rarity === "lendaria" ? "text-white" : current.rarity === "epica" ? "text-coral" : current.rarity === "rara" ? "text-lilac" : "text-white/70"}`}
+                  className={`kicker pop text-2xl ${RARITY_TEXT[current.rarity]}`}
                 >
                   {RARITY_LABEL[current.rarity]}
                   {current.rarity === "lendaria" && "!"}
                 </p>
-                <p className="mt-1 text-xs text-white/50">{pv.missing ? "Sem prévia pra essa" : pv.playing ? "Tocando a prévia" : ""} · toque na carta pra continuar</p>
+                <p className="mt-1 text-xs text-white/50">{[pv.missing ? "Sem prévia pra essa" : pv.playing ? "Tocando a prévia" : "", "toque na carta pra continuar"].filter(Boolean).join(" · ")}</p>
               </>
             ) : (
               <p className="text-sm text-white/55">Toque na carta pra revelar</p>
@@ -263,7 +270,7 @@ export function DailyPack() {
                     onClick={() => (pv.trackId === c.trackId ? toggle() : play(c.trackId))}
                     aria-label={`${on ? "Pausar" : "Ouvir"} ${c.name}`}
                   >
-                    <CardFace card={c} small playing={on} />
+                    <TrackCard name={c.name} artists={c.artists} image={c.albumImageUrl} stats={stats(c)} rarity={c.rarity} small playing={on} />
                   </button>
                   <div className="mt-3 flex items-center justify-center gap-2">
                     <button className="chip !px-3 !py-1.5 !text-xs" aria-pressed={thumbs[c.recommendationId] === 1} onClick={() => thumb(c, 1)}>
@@ -315,45 +322,10 @@ function CardBack() {
   );
 }
 
-function CardFace({ card, small = false, playing = false }: { card: Card; small?: boolean; playing?: boolean }) {
-  const st = RARITY_STYLE[card.rarity];
-  return (
-    <div
-      className={`@container relative flex aspect-[5/7] w-full overflow-hidden rounded-[22px] border border-white/15 bg-[#121212] text-left ring-2 ${st.ring} ${small ? "" : st.glow} ${card.rarity === "lendaria" ? "sheen" : ""}`}
-    >
-      <div className="flex min-w-0 flex-1 flex-col p-[7%]">
-        <div className={`relative mx-auto mt-[3%] aspect-square w-[80%] overflow-hidden rounded-full ring-1 ring-white/10 ${playing ? "animate-[spin_6s_linear_infinite]" : ""}`}>
-          {card.albumImageUrl ? (
-            <img src={card.albumImageUrl} alt="" draggable={false} className="h-full w-full object-cover" />
-          ) : (
-            <div className="h-full w-full bg-[radial-gradient(circle_at_50%_40%,#2b2550,#0f0f16_70%)]" />
-          )}
-          <span className="absolute left-1/2 top-1/2 h-[14%] w-[14%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#121212] ring-1 ring-white/20" />
-        </div>
-        <div className="display-std mt-auto line-clamp-2 text-[9.5cqw] text-white">{card.name}</div>
-        <div className="mt-1 truncate text-[max(9px,4.4cqw)] font-semibold text-white/65">{card.artists.join(", ")}</div>
-        <div className="mt-[5%] grid grid-cols-2 gap-2 border-t border-white/15 pt-[5%]">
-          <div>
-            <div className="text-[max(7px,3cqw)] font-bold uppercase tracking-[0.06em] text-white/50">Chance</div>
-            <div className="display-std text-[7.5cqw] text-white">{card.predictedPct}%</div>
-          </div>
-          <div>
-            <div className="text-[max(7px,3cqw)] font-bold uppercase tracking-[0.06em] text-white/50">Ano</div>
-            <div className="display-std text-[7.5cqw] text-white">{card.releaseYear ?? "—"}</div>
-          </div>
-        </div>
-      </div>
-      <div className={`${st.edge} ${st.ink} flex w-[12%] shrink-0 items-center justify-center`}>
-        <span className="vertical kicker whitespace-nowrap text-[4.4cqw] uppercase tracking-[0.1em]">{RARITY_LABEL[card.rarity]}</span>
-      </div>
-    </div>
-  );
-}
-
 function StreakBadge({ streak, best }: { streak: number; best: number }) {
   return (
     <span className="inline-flex items-center gap-3 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-sm">
-      <span className="display-num text-2xl text-lilac">{streak}</span>
+      <span className="display-num text-2xl text-gold">{streak}</span>
       <span className="leading-tight text-white/65">
         dia{streak === 1 ? "" : "s"} seguido{streak === 1 ? "" : "s"}
         {best > streak && <span className="block text-xs text-white/40">recorde: {best}</span>}
@@ -370,8 +342,8 @@ function Collection({ c }: { c: Record<Rarity, number> }) {
       <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/45">Sua coleção · {total} cartas</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {[...RARITIES].reverse().map((r) => (
-          <span key={r} className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold ring-1 ${RARITY_STYLE[r].ring}`}>
-            <span className={`h-2.5 w-2.5 rounded-full ${RARITY_STYLE[r].edge}`} />
+          <span key={r} className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold ring-1 ${RARITY_DOT[r].ring}`}>
+            <span className={`h-2.5 w-2.5 rounded-full ${RARITY_DOT[r].dot}`} />
             {RARITY_LABEL[r]}: {c[r]}
           </span>
         ))}

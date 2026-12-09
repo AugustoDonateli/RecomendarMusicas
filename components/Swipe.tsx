@@ -10,6 +10,7 @@ import { useBackdrop } from "@/components/fx/Backdrop";
 import { previewUrl, usePreview } from "@/components/preview";
 import { Ring } from "@/components/progress/ProgressUi";
 import { useProgress } from "@/components/progress/store";
+import { TrackCard } from "@/components/TrackCard";
 import Link from "next/link";
 
 type Card = {
@@ -216,10 +217,10 @@ export function Swipe() {
               </p>
             )}
           </header>
-          <div className="rise d2 relative mx-auto hidden aspect-[4/5] w-[min(78vw,340px)] md:block" aria-hidden>
-            <div className="absolute inset-0 rotate-[-8deg] rounded-[28px] border border-white/10 bg-[#141414]" />
-            <div className="absolute inset-0 rotate-[5deg] rounded-[28px] border border-white/10 bg-[#171717]" />
-            <div className="sheen absolute inset-0 grid place-items-center rounded-[28px] border border-white/15 bg-[radial-gradient(circle_at_50%_35%,#2b2550,#101014_70%)]">
+          <div className="rise d2 relative mx-auto hidden aspect-[5/7] w-[min(70vw,300px)] md:block" aria-hidden>
+            <div className="absolute inset-0 rotate-[-8deg] rounded-[22px] border border-white/10 bg-[#141414]" />
+            <div className="absolute inset-0 rotate-[5deg] rounded-[22px] border border-white/10 bg-[#171717]" />
+            <div className="sheen absolute inset-0 grid place-items-center rounded-[22px] border border-white/15 bg-[radial-gradient(circle_at_50%_35%,#2b2550,#101014_70%)]">
               <span className="kicker text-[4.5rem] leading-none text-lilac">← →</span>
             </div>
           </div>
@@ -251,12 +252,12 @@ export function Swipe() {
             </span>
           </div>
 
-          <div className="relative aspect-[4/5] w-[min(86vw,400px)] select-none">
+          <div className="relative aspect-[5/7] w-[min(78vw,340px,calc((100svh-300px)*0.714))] select-none">
             {deck.slice(idx + 1, idx + 3).map((c, i) => (
               <div
                 key={c.recommendationId}
                 aria-hidden
-                className="absolute inset-0 overflow-hidden rounded-[28px] border border-white/10 bg-[#141414] transition-transform duration-300"
+                className="absolute inset-0 overflow-hidden rounded-[22px] border border-white/10 bg-[#141414] transition-transform duration-300"
                 style={{ transform: `translateY(${(i + 1) * 12}px) scale(${1 - (i + 1) * 0.05})`, zIndex: 2 - i, opacity: 1 - i * 0.35 }}
               >
                 {c.albumImageUrl && <img src={c.albumImageUrl} alt="" className="h-full w-full object-cover opacity-40" />}
@@ -268,7 +269,7 @@ export function Swipe() {
               role="group"
               aria-roledescription="carta"
               aria-label={`${top.name}, de ${top.artists.join(", ")}`}
-              className="absolute inset-0 z-10 cursor-grab touch-none overflow-hidden rounded-[28px] border border-white/15 bg-[#121212] shadow-[0_40px_90px_-30px_#000] active:cursor-grabbing"
+              className="absolute inset-0 z-10 cursor-grab touch-none rounded-[22px] shadow-[0_40px_90px_-30px_#000] active:cursor-grabbing"
               style={topStyle()}
               onPointerDown={onDown}
               onPointerMove={onMove}
@@ -278,39 +279,32 @@ export function Swipe() {
                 setDrag({ x: 0, y: 0, active: false });
               }}
             >
-              {top.albumImageUrl ? (
-                <img src={top.albumImageUrl} alt="" draggable={false} className="h-full w-full object-cover" />
-              ) : (
-                <div className="h-full w-full bg-[radial-gradient(circle_at_50%_35%,#2b2550,#101014_70%)]" />
-              )}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-
-              {/* carimbos */}
-              <span className="kicker pointer-events-none absolute left-5 top-6 -rotate-12 rounded-xl border-[3px] border-lilac px-3 py-1 text-3xl text-lilac" style={{ opacity: Math.max(0, lean) }}>
-                Curti
-              </span>
-              <span className="kicker pointer-events-none absolute right-5 top-6 rotate-12 rounded-xl border-[3px] border-coral px-3 py-1 text-3xl text-coral" style={{ opacity: Math.max(0, -lean) }}>
-                Não
-              </span>
-
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 p-6">
-                <div className="mb-3 flex items-center gap-2">
-                  <span className="rounded-full bg-lilac px-2.5 py-0.5 text-xs font-bold text-black">{top.predictedPct}% de chance</span>
-                  {top.releaseYear && <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold">{top.releaseYear}</span>}
+              <TrackCard
+                name={top.name}
+                artists={top.artists}
+                image={top.albumImageUrl}
+                stats={[
+                  { label: "Chance", value: `${top.predictedPct}%` },
+                  { label: "Ano", value: top.releaseYear ? String(top.releaseYear) : "—" },
+                ]}
+              >
+                {/* carimbos */}
+                <span className="kicker pointer-events-none absolute left-5 top-6 z-20 -rotate-12 rounded-xl border-[3px] border-lilac bg-black/40 px-3 py-1 text-3xl text-lilac" style={{ opacity: Math.max(0, lean) }}>
+                  Curti
+                </span>
+                <span className="kicker pointer-events-none absolute right-5 top-6 z-20 rotate-12 rounded-xl border-[3px] border-coral bg-black/40 px-3 py-1 text-3xl text-coral" style={{ opacity: Math.max(0, -lean) }}>
+                  Não
+                </span>
+                {/* progresso da prévia */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-20 h-1 bg-white/10">
+                  <div className="h-full bg-white/80 transition-[width] duration-300 ease-linear" style={{ width: `${pv.progress * 100}%` }} />
                 </div>
-                <h2 className="display-std text-[1.8rem] text-balance">{top.name}</h2>
-                <p className="mt-1 truncate font-semibold text-white/80">{top.artists.join(", ")}</p>
-                {top.reason && <p className="mt-3 line-clamp-2 text-sm text-white/65">{top.reason}</p>}
-              </div>
-
-              {/* progresso da prévia */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-white/10">
-                <div className="h-full bg-white/80 transition-[width] duration-300 ease-linear" style={{ width: `${pv.progress * 100}%` }} />
-              </div>
+              </TrackCard>
             </div>
           </div>
 
-          <p aria-live="polite" className="mt-4 h-5 text-xs text-white/50">
+          {top.reason && <p className="mt-5 line-clamp-2 max-w-[min(86vw,400px)] text-center text-sm leading-relaxed text-white/75">{top.reason}</p>}
+          <p aria-live="polite" className="mt-2 h-5 text-xs text-white/50">
             {pv.missing ? "Sem prévia pra essa. Vai pelo instinto (ou abra no Spotify)." : pv.playing ? "Tocando a prévia · toque na carta pra pausar" : "Toque na carta pra tocar"}
           </p>
 
