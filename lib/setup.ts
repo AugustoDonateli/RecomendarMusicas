@@ -71,9 +71,9 @@ async function checkDatabase(): Promise<{ ok: boolean; hint: string }> {
       const v2 = await db().from("daily_packs").select("day").limit(1);
       if (v2.error) return { ok: false, hint: "Falta a atualização do banco: rode supabase/migrations/0002_weekly_pack_monthly_sound.sql no SQL Editor do Supabase." };
       // Atualização 0005 (conferir playlists novas ou editadas no Spotify).
-      // Não trava o site: sem ela, só as playlists novas do Spotify deixam de aparecer sozinhas.
+      // Não trava o site: sem ela, a conferência de playlists compara só o total de faixas.
       const v5 = await db().from("user_playlists").select("snapshot_id").limit(1);
-      if (v5.error) return { ok: true, hint: "Conectado. Falta rodar supabase/migrations/0005_playlist_sync.sql no SQL Editor do Supabase para as playlists novas do Spotify aparecerem sozinhas." };
+      if (v5.error) return { ok: true, hint: "Conectado. Falta rodar supabase/migrations/0005_playlist_sync.sql no SQL Editor do Supabase: sem ela, playlists editadas sem mudar o total de faixas não são relidas." };
       return { ok: true, hint: "Conectado, tabelas encontradas." };
     }
     const { code = "", message = "" } = res.error as { code?: string; message?: string };

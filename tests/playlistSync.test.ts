@@ -15,6 +15,10 @@ describe("playlistChanged", () => {
     // Linha antiga, de antes de guardar o snapshot: lê de novo uma vez.
     expect(playlistChanged(pl(), { playlist_id: "p1", snapshot_id: null, track_count: 12 })).toBe(true);
   });
+  it("banco sem a migração (linha sem snapshot_id): compara o total de faixas", () => {
+    expect(playlistChanged(pl(), { playlist_id: "p1", track_count: 12 })).toBe(false);
+    expect(playlistChanged(pl(), { playlist_id: "p1", track_count: 13 })).toBe(true);
+  });
   it("sem snapshot, compara o total de faixas", () => {
     expect(playlistChanged(pl({ snapshot_id: undefined }), { playlist_id: "p1", snapshot_id: null, track_count: 12 })).toBe(false);
     expect(playlistChanged(pl({ snapshot_id: undefined }), { playlist_id: "p1", snapshot_id: null, track_count: 11 })).toBe(true);

@@ -10,15 +10,22 @@ import { createLimiter } from "@/lib/util/limiter";
 
 export type PlaylistSync = { skipped: boolean; added: { id: string; name: string }[]; changed: number; removed: number; newTracks: number };
 
-type Stored = { playlist_id: string; snapshot_id: string | null; track_count: number };
+type Stored = { playlist_id: string; snapshot_id?: string | null; track_count: number };
 type Fetched = { pl: SpotifyPlaylist; ids: Set<string>; count: number };
 
-/** Mudou desde a última leitura? Sem snapshot (resposta antiga), compara o total de faixas. */
+/**
+ * Mudou desde a última leitura? Usa o snapshot_id; sem ele (resposta antiga ou banco sem a migração 0005,
+ * `stored.snapshot_id` undefined), compara o total de faixas — pega playlist nova e faixas postas ou tiradas.
+ */
 export function playlistChanged(pl: SpotifyPlaylist, stored: Stored | undefined): boolean {
   if (!stored) return true;
-  if (pl.snapshot_id) return stored.snapshot_id !== pl.snapshot_id;
+  if (pl.snapshot_id && stored.snapshot_id !== undefined) return stored.snapshot_id !== pl.snapshot_id;
   return stored.track_count !== playlistTotal(pl);
 }
+
+// Banco sem a migração 0005: sem coluna pra lembrar a última conferência, o intervalo mínimo fica na memória
+// (vale enquanto a mesma instância do servidor estiver de pé; o pior caso é conferir de novo, que é barato).
+const lastSyncInMemory = new Map<string, number>();
 
 /**
  * Soma ou tira a fonte "playlist:<id>" de cada faixa, com a mesma conta da importação
@@ -54,25 +61,26 @@ export function mergePlaylistSources(
 
 export async function syncPlaylists(userId: string, opts: { minIntervalMs?: number } = {}): Promise<PlaylistSync> {
   const result: PlaylistSync = { skipped: false, added: [], changed: 0, removed: 0, newTracks: 0 };
-  const res = await db().from("app_users").select("spotify_id, imported_at, playlists_synced_at").eq("id", userId).single();
-  // Banco sem a migração 0005: sem snapshot pra comparar, conferir leria tudo a cada visita. Fica parado.
-  if (missingColumn(res.error)) return { ...result, skipped: true };
-  const user = must(res, "ler usuário") as {
-    spotify_id: string;
-    imported_at: string | null;
-    playlists_synced_at: string | null;
-  };
+  type UserRow = { spotify_id: string; imported_at: string | null; playlists_synced_at?: string | null };
+  let res = await db().from("app_users").select("spotify_id, imported_at, playlists_synced_at").eq("id", userId).single();
+  // Banco sem a migração 0005 (sem snapshot_id e sem playlists_synced_at): funciona comparando o total de faixas.
+  const legacy = missingColumn(res.error);
+  if (legacy) res = await db().from("app_users").select("spotify_id, imported_at").eq("id", userId).single();
+  const user = must(res, "ler usuário") as UserRow;
   // Sem importação ainda: ela mesma vai ler tudo.
   if (!user.imported_at) return { ...result, skipped: true };
   const min = opts.minIntervalMs ?? 0;
-  if (min && user.playlists_synced_at && Date.now() - new Date(user.playlists_synced_at).getTime() < min) return { ...result, skipped: true };
-  must(await db().from("app_users").update({ playlists_synced_at: new Date().toISOString() }).eq("id", userId), "marcar conferência");
+  const last = legacy ? lastSyncInMemory.get(userId) : user.playlists_synced_at ? new Date(user.playlists_synced_at).getTime() : undefined;
+  if (min && last && Date.now() - last < min) return { ...result, skipped: true };
+  if (legacy) lastSyncInMemory.set(userId, Date.now());
+  else must(await db().from("app_users").update({ playlists_synced_at: new Date().toISOString() }).eq("id", userId), "marcar conferência");
 
   const limit = createLimiter(25, 6);
   const get: Get = <T>(path: string) => limit(() => spotify<T>(userId, path));
   const skip = await siteMadePlaylists(userId);
   const listed = await listOwnPlaylists(get, user.spotify_id, skip);
-  const stored = must(await db().from("user_playlists").select("playlist_id, snapshot_id, track_count").eq("user_id", userId), "ler playlists") as Stored[];
+  const storedCols: string = legacy ? "playlist_id, track_count" : "playlist_id, snapshot_id, track_count";
+  const stored = must(await db().from("user_playlists").select(storedCols).eq("user_id", userId), "ler playlists") as unknown as Stored[];
   const prev = new Map(stored.map((r) => [r.playlist_id, r]));
 
   // Só as novas ou editadas. Uma que não veio inteira fica para a próxima (o snapshot antigo continua).
@@ -141,7 +149,7 @@ export async function syncPlaylists(userId: string, opts: { minIntervalMs?: numb
       name: pl.name,
       image_url: pl.images?.[0]?.url ?? null,
       track_count: f ? f.count : s!.track_count,
-      snapshot_id: f ? (pl.snapshot_id ?? null) : s!.snapshot_id,
+      ...(legacy ? {} : { snapshot_id: f ? (pl.snapshot_id ?? null) : (s!.snapshot_id ?? null) }),
     }];
   });
   if (rows.length) must(await db().from("user_playlists").upsert(rows, { onConflict: "user_id,playlist_id" }), "salvar playlists");
